@@ -1,7 +1,7 @@
 from collections import defaultdict
 import math
-import re
 from pathlib import Path
+import re
 
 from ImportData import TextDataLoader
 
@@ -69,11 +69,6 @@ class BigramTrainer:
     def stats(self):
         """
         Creates a list of rows representing the trained language model.
-        Format:
-          <unique_words> <total_words>
-          <id> <word> <unigram_count>
-          <prev_id> <next_id> <log_prob>
-          -1
         """
         rows_to_print = [f"{self.unique_words} {self.total_words}"]
 
@@ -100,15 +95,52 @@ class BigramTrainer:
                 f.write(row + "\n")
 
 
+class TrigramTrainer(BigramTrainer):
+    """
+    Extends BigramTrainer to also record trigram counts and log-probabilities.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.last_last_index = -1
+        self.trigram_count = defaultdict(lambda: defaultdict(int))
+
+    def process_token(self, token):
+        prev_prev = self.last_last_index
+        prev = self.last_index
+
+        super().process_token(token)
+
+        i = self.index[token]
+        if prev_prev != -1 and prev != -1:
+            self.trigram_count[(prev_prev, prev)][i] += 1
+
+        self.last_last_index = prev
+
+    def stats(self):
+        rows_to_print = super().stats()
+
+        for (i1, i2) in self.trigram_count:
+            bigram_total = self.bigram_count[i1][i2]
+            for i3 in self.trigram_count[(i1, i2)]:
+                # P(w3 | w1, w2) = count(w1, w2, w3) / count(w1, w2)
+                log_prob = math.log(self.trigram_count[(i1, i2)][i3]) - math.log(
+                    bigram_total
+                )
+                rows_to_print.append(f"{i1} {i2} {i3} {log_prob:.15f}")
+
+        rows_to_print.append("-1")
+        return rows_to_print
+
+
 def train_model(
     input_file="SMSSpamCollection",
-    output_file="bigram_model.txt",
+    output_file="ngram_model.txt",
     keep_label=None,
 ):
     """
-    Loads tokens with TextDataLoader, trains BigramTrainer, and saves the model.
-    Uses process_sms_file for SMSSpamCollection (stripping ham/spam tags) and
-    process_files for regular .txt files.
+    Loads tokens with TextDataLoader, trains TrigramTrainer (unigram, bigram,
+    and trigram), and saves the model.
     """
     loader = TextDataLoader()
     if Path(input_file).name == "SMSSpamCollection":
@@ -116,13 +148,14 @@ def train_model(
     else:
         tokens = loader.process_files(input_file)
 
-    trainer = BigramTrainer()
+    trainer = TrigramTrainer()
     trainer.process_tokens(tokens)
     trainer.save_model(output_file)
 
     print(
         f"Trained on {trainer.total_words} tokens "
-        f"({trainer.unique_words} unique tokens)."
+        f"({trainer.unique_words} unique tokens, "
+        f"{len(trainer.trigram_count)} trigram contexts)."
     )
     print(f"Saved language model to '{Path(output_file)}'.")
     return trainer
