@@ -231,7 +231,7 @@ def print_predictions(model, text_so_far, top_k=5):
 
 def run_terminal_tester(
     model_file="ngram_model.txt",
-    training_file="SMSSpamCollection",
+    training_file="enronsent/enronsent00",
 ):
     """Runs a quick demo and interactive terminal prompt."""
     model = Generator()
@@ -241,10 +241,10 @@ def run_terminal_tester(
     if not model.read_model(model_file):
         return
 
-    print("=== Trigram + Bigram + Unigram Demo ===")
-    print_predictions(model, "i want ")
-    print_predictions(model, "i want t")
-    print_predictions(model, "i want to")
+    print("=== Trigram + Bigram + Unigram Demo (Enron Sent Corpus) ===")
+    print_predictions(model, "please let me know ")
+    print_predictions(model, "please let me ")
+    print_predictions(model, "please let me k")
 
     print("\n=== Interactive Terminal Tester ===")
     print("Type text (trailing space = next word, no space = autofill).")
@@ -310,22 +310,19 @@ class LanguageModelTests(unittest.TestCase):
             self.assertEqual(preds[0]["word"], "coffee")
             self.assertAlmostEqual(preds[0]["combined"], 1.0)
 
-    def test_sms_collection_strips_ham_and_spam_tags(self):
+    def test_load_text_file_and_directory(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            sms_path = Path(tmpdir) / "SMSSpamCollection"
-            sms_path.write_text(
-                "ham\tHey there friend!\nspam\tWin a free prize now!\n",
-                encoding="utf-8",
-            )
+            p1 = Path(tmpdir) / "part1.txt"
+            p2 = Path(tmpdir) / "part2.txt"
+            p1.write_text("Hello world.", encoding="utf-8")
+            p2.write_text("Goodbye world.", encoding="utf-8")
 
             loader = TextDataLoader()
-            all_tokens = loader.process_sms_file(str(sms_path))
-            self.assertNotIn("ham", all_tokens)
-            self.assertNotIn("spam", all_tokens)
-            self.assertEqual(
-                all_tokens,
-                ["hey", "there", "friend", "!", "win", "a", "free", "prize", "now", "!"],
-            )
+            single_tokens = loader.process_files(str(p1))
+            self.assertEqual(single_tokens, ["hello", "world", "."])
+
+            dir_tokens = loader.process_files(tmpdir)
+            self.assertEqual(dir_tokens, ["hello", "world", ".", "goodbye", "world", "."])
 
 
 if __name__ == "__main__":

@@ -1,10 +1,11 @@
+from pathlib import Path
 import re
 
 
 class TextDataLoader:
     """
-    Loads raw text from a .txt file (or SMSSpamCollection) and tokenizes it
-    the same way as BigramTrainer and BigramTester.
+    Loads raw text from text files or folders (e.g. enronsent) and tokenizes it
+    identically to BigramTrainer and BigramTester.
     """
 
     def __init__(self):
@@ -13,50 +14,38 @@ class TextDataLoader:
         self.tokens = []
 
     def load_from_txt(self, filename):
-        """Reads a .txt file as lowercase UTF-8 text."""
-        with open(filename, "r", encoding="utf-8") as f:
+        """Reads a text file as lowercase UTF-8 text."""
+        with open(filename, "r", encoding="utf-8", errors="ignore") as f:
             return f.read().lower()
-
-    def load_sms_collection(self, filename, keep_label=None):
-        """
-        Reads an SMSSpamCollection file where each line has '<label>\\t<message>'.
-        Strips the 'ham'/'spam' tags so they are not included in the text.
-        Optionally set keep_label='ham' to only keep non-spam messages.
-        """
-        messages = []
-        with open(filename, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or "\t" not in line:
-                    continue
-
-                label, message = line.split("\t", 1)
-                if keep_label and label != keep_label:
-                    continue
-                messages.append(message.lower())
-
-        return "\n".join(messages)
 
     def tokenize(self, text):
         """Splits text into word and punctuation tokens."""
         return self.token_pattern.findall(text.lower())
 
-    def process_files(self, filename):
-        """Reads a .txt file and stores/returns its list of tokens."""
-        text = self.load_from_txt(filename)
-        self.tokens = self.tokenize(text)
-        return self.tokens
+    def process_files(self, path): # ändra denna att bara fungera för enron filerna sen
+        """
+        Reads a single file or all files in a folder and stores/returns its
+        tokens.
+        """
+        path_obj = Path(path)
+        if path_obj.is_dir():
+            file_paths = sorted(
+                [p for p in path_obj.iterdir() if p.is_file() and not p.name.startswith(".")]
+            )
+            all_text_parts = []
+            for file_path in file_paths:
+                all_text_parts.append(self.load_from_txt(str(file_path)))
+            text = "\n".join(all_text_parts)
+        else:
+            text = self.load_from_txt(str(path_obj))
 
-    def process_sms_file(self, filename, keep_label=None):
-        """Reads SMSSpamCollection without the ham/spam tags and tokenizes it."""
-        text = self.load_sms_collection(filename, keep_label=keep_label)
         self.tokens = self.tokenize(text)
         return self.tokens
 
 
 if __name__ == "__main__":
     loader = TextDataLoader()
-    tokens = loader.process_sms_file("SMSSpamCollection")
+    tokens = loader.process_files("enronsent/enronsent00")
 
     print(f"Loaded tokens: {len(tokens)}")
     print(f"First 20 tokens: {tokens[:20]}")

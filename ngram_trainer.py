@@ -31,10 +31,8 @@ class BigramTrainer:
         """
         Reads a raw text file, splits it into tokens, and updates counts.
         """
-        with open(filename, "r", encoding="utf-8") as f:
-            text = f.read().lower()
-
-        self.tokens = re.findall(r"[\w'-]+|[\".,!?;]", text)
+        loader = TextDataLoader()
+        self.tokens = loader.process_files(filename)
         for token in self.tokens:
             self.process_token(token)
 
@@ -134,19 +132,15 @@ class TrigramTrainer(BigramTrainer):
 
 
 def train_model(
-    input_file="SMSSpamCollection",
+    input_file="enronsent/enronsent00",
     output_file="ngram_model.txt",
-    keep_label=None,
 ):
     """
     Loads tokens with TextDataLoader, trains TrigramTrainer (unigram, bigram,
     and trigram), and saves the model.
     """
     loader = TextDataLoader()
-    if Path(input_file).name == "SMSSpamCollection":
-        tokens = loader.process_sms_file(input_file, keep_label=keep_label)
-    else:
-        tokens = loader.process_files(input_file)
+    tokens = loader.process_files(input_file)
 
     trainer = TrigramTrainer()
     trainer.process_tokens(tokens)
