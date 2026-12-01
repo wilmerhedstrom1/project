@@ -7,46 +7,46 @@ Mål: Uppfylla alla kriterier för **Metod/implementation (2p)**, **Evaluering (
 ## 1. Metod & implementation (Mål: 2 poäng)
 
 ### 1.1 Hantera meddelandegränser / styckesgränser vid inläsning och träning
-- [ ] Uppdatera `TextDataLoader` så meddelanden / e-postmeddelanden i `enronsent` kan hållas separerade vid behov.
-- [ ] Uppdatera träningen i `ngram_trainer.py` så `last_index = -1` och `last_last_index = -1` kan återställas vid meddelandegränser.
-- [ ] Lägg till ett enhetstest i `test.py` som verifierar att n-gram inte oavsiktligt skapas över meddelandegränser.
+- [x] Uppdatera `TextDataLoader` så meddelanden / e-postmeddelanden i `enronsent` kan hållas separerade vid behov.
+- [x] Uppdatera träningen i `ngram_trainer.py` så `last_index = -1` och `last_last_index = -1` kan återställas vid meddelandegränser.
+- [x] Lägg till ett enhetstest i `test.py` som verifierar att n-gram inte oavsiktligt skapas över meddelandegränser.
 
 ### 1.2 Säkra matematiskt korrekt sannolikhetsfördelning
-- [ ] Se till att sannolikheten för okända ord (`lambda_unknown`) och linjär interpolation hanteras konsekvent även vid beräkning av entropi/perplexitet.
-- [ ] Kontrollera att sannolikheterna över vokabulären + `<UNK>` summerar till `1.0` när `prefix == ""`.
+- [x] Se till att sannolikheten för okända ord (`lambda_unknown`) och linjär interpolation hanteras konsekvent även vid beräkning av entropi/perplexitet.
+- [x] Kontrollera att sannolikheterna över vokabulären + `<UNK>` summerar till `1.0` när `prefix == ""`.
 
 ### 1.3 Implementera minst en andra lösningsmetod för jämförelse
-- [ ] Välj och implementera en andra metod utöver linjär interpolation (t.ex. **Stupid Backoff**, **Add-k / Laplace smoothing** eller **4-gram-modell**).
-- [ ] Gör det enkelt att köra och välja vilken metod/ordning (unigram, bigram, trigram, alternativ metod) som används i prediktorn.
+- [x] Välj och implementera en andra metod utöver linjär interpolation = Laplace smoothing
+- [x] Gör det enkelt att köra och välja vilken metod/ordning (unigram, bigram, trigram, alternativ metod) som används i prediktorn.
 
 ---
 
 ## 2. Evaluering (Mål: 2 poäng)
 
 ### 2.1 Dela upp datasetet korrekt (`enronsent`)
-- [ ] Skapa en reproducerbar split (med fast `random.seed`) i **träningsdata** (t.ex. 80 %), **valideringsdata** (10 %) och **testdata** (10 %), t.ex. över filer i `enronsent/` eller rader.
-- [ ] Säkerställ att testdatan aldrig används under träning eller när vikter ($\lambda$) väljs.
+- [x] Skapa en reproducerbar split (med fast `random.seed`) i **träningsdata** (t.ex. 80 %), **valideringsdata** (10 %) och **testdata** (10 %), t.ex. över filer i `enronsent/` eller rader.
+- [x] Säkerställ att testdatan aldrig används under träning eller när vikter ($\lambda$) väljs.
 
 ### 2.2 Implementera kvantitativa evalueringsmått
-- [ ] Implementera beräkning av **entropi och perplexitet** på testdatan (inspirerat av föreläsarens `BigramTester.compute_entropy_cumulatively`).
-- [ ] Implementera **Top-1**, **Top-3** och **Top-5 accuracy** för nästa-ord-prediktion på testdatan.
-- [ ] Implementera evaluering för **prefix-autofill** (t.ex. accuracy efter 1, 2 och 3 bokstäver eller genomsnittligt antal sparade tangenttryckningar / keystroke savings).
+- [x] Implementera beräkning av **entropi och perplexitet** på testdatan (inspirerat av föreläsarens `BigramTester.compute_entropy_cumulatively`).
+- [x] Implementera **Top-1**, **Top-3** och **Top-5 accuracy** för nästa-ord-prediktion på testdatan.
+- [x] Implementera evaluering för **prefix-autofill** (t.ex. accuracy efter 1, 2 och 3 bokstäver eller genomsnittligt antal sparade tangenttryckningar / keystroke savings).
 
 ### 2.3 Kör experiment & optimera parametrar
-- [ ] Testa olika $\lambda$-vikter på **valideringsdatan** (t.ex. enkel grid search) och spara de bästa vikterna.
-- [ ] Kör en slutlig utvärdering på **testdatan** och skriv ut en tydlig jämförelsetabell för:
-  - [ ] Unigram-baseline
-  - [ ] Bigram + unigram
-  - [ ] Trigram + bigram + unigram (linjär interpolation)
-  - [ ] Den andra lösningsmetoden (t.ex. Backoff / Add-k / 4-gram)
+- [x] Testa olika $\lambda$-vikter på **valideringsdatan** (t.ex. enkel grid search) och spara de bästa vikterna.
+- [x] Kör en slutlig utvärdering på **testdatan** och skriv ut en tydlig jämförelsetabell för:
+  - [x] Unigram-baseline
+  - [x] Bigram + unigram
+  - [x] Trigram + bigram + unigram (linjär interpolation)
+  - [x] Den andra lösningsmetoden (Laplace / Add-k smoothing)
 
 ---
 
 ## 3. Muntlig presentation & demo (Mål: 2 poäng)
 
 ### 3.1 Förbered en stabil live-demo
-- [ ] Säkerställ att interaktiva terminaldemon i `test.py` fungerar smidigt utan fördröjning med `/opt/homebrew/bin/python3.13 test.py`.
-- [ ] Lägg gärna till ett enkelt sätt i demon att visa två metoder sida vid sida på samma inmatning (t.ex. ren bigram vs trigram med interpolation).
+- [x] Säkerställ att interaktiva terminaldemon i `test.py` fungerar smidigt utan fördröjning med `/opt/homebrew/bin/python3.13 test.py`.
+- [x] Lägg gärna till ett enkelt sätt i demon att visa två metoder sida vid sida på samma inmatning (`/compare <text>`).
 - [ ] Förbered 2–3 konkreta testmeningar som tydligt visar skillnad på kontext, trigram och prefix-autofill (t.ex. e-postfraser som `"please let me know "`, `"attached is the "`).
 
 ### 3.2 Strukturera presentationen

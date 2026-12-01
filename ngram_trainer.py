@@ -1,7 +1,6 @@
 from collections import defaultdict
 import math
 from pathlib import Path
-import re
 
 from ImportData import TextDataLoader
 
@@ -27,21 +26,35 @@ class BigramTrainer:
         self.unique_words = 0
         self.total_words = 0
 
+    def reset_context(self):
+        """Resets previous-word history at message or segment boundaries."""
+        self.last_index = -1
+
     def process_files(self, filename):
         """
-        Reads a raw text file, splits it into tokens, and updates counts.
+        Reads a raw text file or Enron folder, splits into segments, and
+        updates counts while respecting boundaries.
         """
         loader = TextDataLoader()
-        self.tokens = loader.process_files(filename)
-        for token in self.tokens:
-            self.process_token(token)
+        segments = loader.process_segments(filename)
+        self.process_segments(segments)
 
     def process_tokens(self, tokens):
         """
-        Trains the model on a sequence of tokens (e.g., from TextDataLoader).
+        Trains the model on a single flat sequence of tokens.
         """
         for token in tokens:
             self.process_token(token)
+
+    def process_segments(self, segments):
+        """
+        Trains the model on separate message/paragraph segments, resetting the
+        context at the start of each segment so no n-grams cross boundaries.
+        """
+        for segment in segments:
+            self.reset_context()
+            for token in segment:
+                self.process_token(token)
 
     def process_token(self, token):
         """
@@ -103,6 +116,11 @@ class TrigramTrainer(BigramTrainer):
         self.last_last_index = -1
         self.trigram_count = defaultdict(lambda: defaultdict(int))
 
+    def reset_context(self):
+        """Resets previous two-word history at message or segment boundaries."""
+        super().reset_context()
+        self.last_last_index = -1
+
     def process_token(self, token):
         prev_prev = self.last_last_index
         prev = self.last_index
@@ -136,18 +154,18 @@ def train_model(
     output_file="ngram_model.txt",
 ):
     """
-    Loads tokens with TextDataLoader, trains TrigramTrainer (unigram, bigram,
-    and trigram), and saves the model.
+    Loads segments with TextDataLoader, trains TrigramTrainer (unigram, bigram,
+    and trigram) with clean segment boundaries, and saves the model.
     """
     loader = TextDataLoader()
-    tokens = loader.process_files(input_file)
+    segments = loader.process_segments(input_file)
 
     trainer = TrigramTrainer()
-    trainer.process_tokens(tokens)
+    trainer.process_segments(segments)
     trainer.save_model(output_file)
 
     print(
-        f"Trained on {trainer.total_words} tokens "
+        f"Trained on {len(segments)} segments, {trainer.total_words} tokens "
         f"({trainer.unique_words} unique tokens, "
         f"{len(trainer.trigram_count)} trigram contexts)."
     )
