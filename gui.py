@@ -1,28 +1,15 @@
-import sys
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
 from predictor import load_predictor
 
 
 def launch_gui():
     """
-    Pure Tkinter frontend: displays a text box and live-updating word
+    Pure Tkinter frontend: displays a text field and 5 live-updating
     suggestion buttons powered by predictor.py.
     """
-    predictor = load_predictor()
-    if predictor is None:
-        messagebox.showerror(
-            "Model Error",
-            "Could not load 'ngram_model.txt'. Run ngram_trainer.py first.",
-        )
-        return
-
-    if sys.platform == "darwin" and tk.TkVersion < 8.6:
-        print(
-            "Warning: System Python uses Tk 8.5, which renders a blank window on modern macOS.\n"
-            "Run instead with: /opt/homebrew/bin/python3.13 gui.py"
-        )
+    predictor = load_predictor("ngram_model.txt")
 
     root = tk.Tk()
     root.title("Next-Word & Autofill Predictor")
@@ -61,9 +48,8 @@ def launch_gui():
 
         for idx, btn in enumerate(suggestion_buttons):
             if idx < len(predictions):
-                pred = predictions[idx]
-                word = pred["word"]
-                prob_pct = pred["combined"] * 100
+                word = predictions[idx]["word"]
+                prob_pct = predictions[idx]["combined"] * 100
                 btn.configure(
                     text=f"{word} ({prob_pct:.1f}%)",
                     state="normal",

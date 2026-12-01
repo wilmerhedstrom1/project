@@ -1,16 +1,14 @@
 from collections import defaultdict
 import math
-from pathlib import Path
 import re
-
-from ngram_trainer import train_model
 
 
 class WordPredictor:
     """
     Backend for next-word prediction and prefix autofill.
-    Loads a unigram/bigram/trigram language model and calculates probabilities
-    using linear interpolation or Laplace / Add-k smoothing.
+    Change `self.prob_fn` in __init__ (or pass it to `predict_next_words`)
+    to switch between `self.interpolation_probability` and
+    `self.laplace_probability`.
     """
 
     def __init__(self):
@@ -25,156 +23,72 @@ class WordPredictor:
         self.unique_words = 0
         self.total_words = 0
         self.top_unigram_words = []
-        self.words_by_first_char = defaultdict(list)
 
-        # Default method settings (best validated weights)
-        self.method = "interpolation"
-        self.order = "trigram"
-        self.laplace_k = 1.0
-
+        # Hardcoded weights & smoothing (change here to test different setups)
         self.lambda_trigram = 0.50
         self.lambda_bigram = 0.35
         self.lambda_unigram = 0.15
         self.lambda_unknown = 0.000001
+        self.laplace_k = 1.0
 
-        self.token_pattern = re.compile(r"[\w'-]+|[\".,!?;]")
+        # Choose default scoring method: interpolation_probability or laplace_probability
+        self.prob_fn = self.interpolation_probability
 
-    def _rebuild_unigram_ranking(self):
-        """Caches vocabulary sorted by frequency and grouped by first char."""
+        self.token_pattern = re.compile(r"[a-zA-Z]+(?:['-][a-zA-Z]+)*|[\".,!?;]")
+
+    def read_model(self, filename="ngram_model.txt"):
+        """Reads the trained n-gram model file into memory."""
+        with open(filename, "r", encoding="utf-8") as f:
+            self.unique_words, self.total_words = map(
+                int, f.readline().strip().split(" ")
+            )
+
+            for _ in range(self.unique_words):
+                index_str, word, frequency_str = f.readline().strip().split(" ")
+                index = int(index_str)
+                self.index[word] = index
+                self.word[index] = word
+                self.unigram_count[index] = int(frequency_str)
+
+            # Bigrams
+            while True:
+                line = f.readline().strip()
+                if line == "-1":
+                    break
+                i, j, logprob = line.split()
+                i1, i2 = int(i), int(j)
+                prob = math.exp(float(logprob))
+                self.bigram_prob[i1][i2] = prob
+                self.bigram_count[i1][i2] = round(prob * self.unigram_count[i1])
+
+            # Trigrams
+            while True:
+                line = f.readline().strip()
+                if not line or line == "-1":
+                    break
+                i1, i2, i3, logprob = line.split()
+                k1, k2, k3 = int(i1), int(i2), int(i3)
+                prob = math.exp(float(logprob))
+                self.trigram_prob[(k1, k2)][k3] = prob
+                self.trigram_count[(k1, k2)][k3] = round(
+                    prob * self.bigram_count[k1][k2]
+                )
+
         sorted_ids = sorted(
             self.unigram_count.keys(),
             key=lambda wid: self.unigram_count[wid],
             reverse=True,
         )
         self.top_unigram_words = [self.word[wid] for wid in sorted_ids]
-        self.words_by_first_char = defaultdict(list)
-        for word in self.top_unigram_words:
-            if word and word not in '.,!?;:"':
-                self.words_by_first_char[word[0]].append(word)
+        return True
 
-    def load_from_trainer(self, trainer):
+    def interpolation_probability(self, prev_prev_word, prev_word, word):
         """
-        Loads counts and probabilities directly from a BigramTrainer or
-        TrigramTrainer instance in memory.
-        """
-        self.index = dict(trainer.index)
-        self.word = dict(trainer.word)
-        self.unigram_count = dict(trainer.unigram_count)
-        self.unique_words = trainer.unique_words
-        self.total_words = trainer.total_words
-
-        self.bigram_count = defaultdict(dict)
-        self.bigram_prob = defaultdict(dict)
-        for i, next_counts in trainer.bigram_count.items():
-            denom = self.unigram_count[i]
-            for j, cnt in next_counts.items():
-                self.bigram_count[i][j] = cnt
-                self.bigram_prob[i][j] = cnt / denom
-
-        self.trigram_count = defaultdict(dict)
-        self.trigram_prob = defaultdict(dict)
-        if hasattr(trainer, "trigram_count"):
-            for key, next_counts in trainer.trigram_count.items():
-                i1, i2 = key
-                denom = self.bigram_count[i1][i2]
-                for i3, cnt in next_counts.items():
-                    self.trigram_count[key][i3] = cnt
-                    self.trigram_prob[key][i3] = cnt / denom
-
-        self._rebuild_unigram_ranking()
-
-    def read_model(self, filename):
-        """
-        Reads a bigram or trigram language model file into memory.
-        """
-        try:
-            self.index = {}
-            self.word = {}
-            self.unigram_count = {}
-            self.bigram_count = defaultdict(dict)
-            self.bigram_prob = defaultdict(dict)
-            self.trigram_count = defaultdict(dict)
-            self.trigram_prob = defaultdict(dict)
-
-            with open(filename, "r", encoding="utf-8") as f:
-                self.unique_words, self.total_words = map(
-                    int, f.readline().strip().split(" ")
-                )
-
-                for _ in range(self.unique_words):
-                    index_str, word, frequency_str = f.readline().strip().split(" ")
-                    index = int(index_str)
-                    self.index[word] = index
-                    self.word[index] = word
-                    self.unigram_count[index] = int(frequency_str)
-
-                # Bigrams
-                while True:
-                    line = f.readline().strip()
-                    if not line or line == "-1":
-                        break
-                    i, j, logprob = line.split()
-                    i1, i2 = int(i), int(j)
-                    prob = math.exp(float(logprob))
-                    self.bigram_prob[i1][i2] = prob
-                    self.bigram_count[i1][i2] = round(prob * self.unigram_count[i1])
-
-                # Trigrams (if present)
-                while True:
-                    line = f.readline()
-                    if not line:
-                        break
-                    line = line.strip()
-                    if not line or line == "-1":
-                        continue
-                    i1, i2, i3, logprob = line.split()
-                    k1, k2, k3 = int(i1), int(i2), int(i3)
-                    prob = math.exp(float(logprob))
-                    self.trigram_prob[(k1, k2)][k3] = prob
-                    self.trigram_count[(k1, k2)][k3] = round(
-                        prob * self.bigram_count[k1][k2]
-                    )
-
-            self._rebuild_unigram_ranking()
-            return True
-        except OSError:
-            print(f"Couldn't find language model file: {filename}")
-            return False
-
-    def get_unigram_probability(self, word):
-        """Returns P(word) = count(word) / total_words."""
-        if word not in self.index or self.total_words == 0:
-            return 0.0
-        return self.unigram_count[self.index[word]] / self.total_words
-
-    def get_bigram_probability(self, prev_word, word):
-        """Returns raw MLE P(word | prev_word)."""
-        if prev_word not in self.index or word not in self.index:
-            return 0.0
-        return self.bigram_prob.get(self.index[prev_word], {}).get(
-            self.index[word], 0.0
-        )
-
-    def get_trigram_probability(self, prev_prev_word, prev_word, word):
-        """Returns raw MLE P(word | prev_prev_word, prev_word)."""
-        if (
-            prev_prev_word not in self.index
-            or prev_word not in self.index
-            or word not in self.index
-        ):
-            return 0.0
-        key = (self.index[prev_prev_word], self.index[prev_word])
-        return self.trigram_prob.get(key, {}).get(self.index[word], 0.0)
-
-    def get_interpolation_components(self, prev_prev_word, prev_word, word):
-        """
-        Computes properly normalized probabilities over V + <UNK>:
-          - If prev_word has no seen bigrams, bigram backs off to unigram.
-          - If (prev_prev_word, prev_word) has no seen trigrams, trigram backs off to bigram.
-        This ensures sum(P(w) for w in V) + P(<UNK>) == 1.0 for every context.
+        Linear interpolation of trigram, bigram, and unigram probabilities
+        with backoff for unseen contexts.
         """
         if word not in self.index:
-            return self.lambda_unknown, 0.0, 0.0, 0.0
+            return self.lambda_unknown
 
         w_id = self.index[word]
         p_uni = self.unigram_count[w_id] / self.total_words
@@ -194,38 +108,20 @@ class WordPredictor:
         else:
             p_tri = p_bi
 
-        combined = (1.0 - self.lambda_unknown) * (
+        return (1.0 - self.lambda_unknown) * (
             self.lambda_trigram * p_tri
             + self.lambda_bigram * p_bi
             + self.lambda_unigram * p_uni
         )
-        return combined, p_tri, p_bi, p_uni
 
-    def get_laplace_probability(self, prev_prev_word, prev_word, word, order=None, k=None):
+    def laplace_probability(self, prev_prev_word, prev_word, word):
         """
-        Computes Laplace / Add-k smoothed probability over V + <UNK>:
-          P(w | h) = (count(h, w) + k) / (count(h) + k * (V + 1))
+        Laplace / Add-k smoothed trigram probability:
+          P(w | w1, w2) = (count(w1, w2, w) + k) / (count(w1, w2) + k * (V + 1))
         """
-        active_order = order or self.order
-        smooth_k = self.laplace_k if k is None else k
         vocab_plus_unk = self.unique_words + 1
         w_id = self.index.get(word, -1)
 
-        if active_order == "unigram":
-            c_w = self.unigram_count.get(w_id, 0) if w_id != -1 else 0
-            return (c_w + smooth_k) / (self.total_words + smooth_k * vocab_plus_unk)
-
-        if active_order == "bigram":
-            if prev_word in self.index:
-                p1 = self.index[prev_word]
-                c_prev = self.unigram_count[p1]
-                c_pair = self.bigram_count[p1].get(w_id, 0) if w_id != -1 else 0
-            else:
-                c_prev = 0
-                c_pair = 0
-            return (c_pair + smooth_k) / (c_prev + smooth_k * vocab_plus_unk)
-
-        # Trigram Laplace
         if prev_prev_word in self.index and prev_word in self.index:
             p1 = self.index[prev_prev_word]
             p2 = self.index[prev_word]
@@ -238,37 +134,12 @@ class WordPredictor:
         else:
             c_bi = 0
             c_tri = 0
-        return (c_tri + smooth_k) / (c_bi + smooth_k * vocab_plus_unk)
 
-    def token_probability(
-        self,
-        prev_prev_word,
-        prev_word,
-        word,
-        method=None,
-        order=None,
-        laplace_k=None,
-    ):
-        """
-        Returns P(word | prev_prev_word, prev_word) using either 'interpolation'
-        or 'laplace'.
-        """
-        active_method = method or self.method
-        if active_method == "laplace":
-            return self.get_laplace_probability(
-                prev_prev_word, prev_word, word, order=order, k=laplace_k
-            )
-        combined, _, _, _ = self.get_interpolation_components(
-            prev_prev_word, prev_word, word
-        )
-        return combined
+        return (c_tri + self.laplace_k) / (c_bi + self.laplace_k * vocab_plus_unk)
 
     def _extract_context(self, text_so_far):
         """
-        Extracts:
-          - prefix: unfinished word being typed (or '' after space/punctuation)
-          - prev1: previous word
-          - prev2: previous two words (prev_prev, prev)
+        Extracts (prefix, prev1, prev2) from the user's current text.
         """
         lowered = text_so_far.lower()
         tokens = self.token_pattern.findall(lowered)
@@ -286,28 +157,19 @@ class WordPredictor:
         prev2 = (tokens[-2], tokens[-1]) if len(tokens) >= 2 else ("", prev1)
         return prefix, prev1, prev2
 
-    def predict_next_words(
-        self,
-        text_so_far,
-        top_k=5,
-        method=None,
-        order=None,
-        laplace_k=None,
-        words_only=False,
-    ):
+    def predict_next_words(self, text_so_far, top_k=5, prob_fn=None):
         """
-        Predicts top_k next words (or prefix completions) for the GUI.
+        Returns the top_k word suggestions for the GUI.
         """
-        active_method = method or self.method
-        active_order = order or self.order
+        score_fn = prob_fn or self.prob_fn
         prefix, prev1, prev2 = self._extract_context(text_so_far)
         prev_prev, _ = prev2
 
         if prefix:
             candidate_words = [
                 w
-                for w in self.words_by_first_char.get(prefix[0], [])
-                if w.startswith(prefix)
+                for w in self.index
+                if w not in '.,!?;:"' and w.startswith(prefix)
             ]
         else:
             candidate_set = set(self.top_unigram_words[: top_k + 10])
@@ -321,33 +183,11 @@ class WordPredictor:
                     candidate_set.add(self.word[next_id])
             candidate_words = list(candidate_set)
 
-        if words_only:
-            candidate_words = [w for w in candidate_words if w not in '.,!?;:"']
-
         candidates = []
         for word in candidate_words:
-            p_tri = self.get_trigram_probability(prev_prev, prev1, word)
-            p_bi = self.get_bigram_probability(prev1, word)
-            p_uni = self.get_unigram_probability(word)
-
-            if active_method == "laplace":
-                p_combined = self.get_laplace_probability(
-                    prev_prev, prev1, word, order=active_order, k=laplace_k
-                )
-            else:
-                p_combined, _, _, _ = self.get_interpolation_components(
-                    prev_prev, prev1, word
-                )
-
-            candidates.append(
-                {
-                    "word": word,
-                    "combined": p_combined,
-                    "trigram": p_tri,
-                    "bigram": p_bi,
-                    "unigram": p_uni,
-                }
-            )
+            score = score_fn(prev_prev, prev1, word)
+            uni = self.unigram_count[self.index[word]] / self.total_words
+            candidates.append({"word": word, "combined": score, "unigram": uni})
 
         if prefix and candidates:
             total_mass = sum(item["combined"] for item in candidates)
@@ -362,32 +202,24 @@ class WordPredictor:
 
     def apply_suggestion(self, current_text, word):
         """
-        Backend helper for the GUI: inserts the chosen suggestion into
-        current_text (replacing any unfinished prefix) and returns the new text.
+        Inserts the chosen suggestion into current_text (replacing any
+        unfinished prefix) and returns the updated text.
         """
         prefix, _, _ = self._extract_context(current_text)
         if prefix:
-            base = current_text[: len(current_text) - len(prefix)]
-            return base + word + " "
+            return current_text[: len(current_text) - len(prefix)] + word + " "
 
-        is_punctuation = word in '.,!?;:"'
-        if current_text and not is_punctuation and not current_text.endswith((" ", "\n")):
+        if (
+            current_text
+            and word not in '.,!?;:"'
+            and not current_text.endswith((" ", "\n"))
+        ):
             return current_text + " " + word + " "
         return current_text + word + " "
 
 
-def load_predictor(
-    model_file="ngram_model.txt",
-    training_file="enronsent/enronsent00",
-):
-    """
-    Creates and returns a ready-to-use WordPredictor for the GUI frontend.
-    Trains the model first if model_file does not exist yet.
-    """
+def load_predictor(model_file="ngram_model.txt"):
+    """Loads and returns a ready-to-use WordPredictor for the GUI."""
     predictor = WordPredictor()
-    if not Path(model_file).exists() and Path(training_file).exists():
-        train_model(training_file, model_file)
-
-    if not predictor.read_model(model_file):
-        return None
+    predictor.read_model(model_file)
     return predictor

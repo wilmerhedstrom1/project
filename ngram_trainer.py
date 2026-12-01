@@ -1,8 +1,7 @@
 from collections import defaultdict
 import math
-from pathlib import Path
 
-from ImportData import TextDataLoader
+from ImportData import ENRON_FILES, TextDataLoader
 
 
 class BigramTrainer:
@@ -11,58 +10,32 @@ class BigramTrainer:
     """
 
     def __init__(self):
-        # Mapping from words to integer IDs and back
         self.index = {}
         self.word = {}
-
-        # Unigram and bigram frequency counts
         self.unigram_count = defaultdict(int)
         self.bigram_count = defaultdict(lambda: defaultdict(int))
-
-        # ID of the previous word (-1 means start of text / no previous word)
         self.last_index = -1
-
-        # Vocabulary size (V) and total token count (N)
         self.unique_words = 0
         self.total_words = 0
 
     def reset_context(self):
-        """Resets previous-word history at message or segment boundaries."""
+        """Resets previous-word history at message boundaries."""
         self.last_index = -1
 
-    def process_files(self, filename):
-        """
-        Reads a raw text file or Enron folder, splits into segments, and
-        updates counts while respecting boundaries.
-        """
+    def process_files(self, filename="enronsent/enronsent00"):
+        """Reads an Enron file and trains on its segments."""
         loader = TextDataLoader()
-        segments = loader.process_segments(filename)
-        self.process_segments(segments)
-
-    def process_tokens(self, tokens):
-        """
-        Trains the model on a single flat sequence of tokens.
-        """
-        for token in tokens:
-            self.process_token(token)
+        self.process_segments(loader.process_segments(filename))
 
     def process_segments(self, segments):
-        """
-        Trains the model on separate message/paragraph segments, resetting the
-        context at the start of each segment so no n-grams cross boundaries.
-        """
+        """Trains on separate segments, resetting context between each."""
         for segment in segments:
             self.reset_context()
             for token in segment:
                 self.process_token(token)
 
     def process_token(self, token):
-        """
-        Processes one word in the training corpus and updates unigram and
-        bigram counts.
-
-        :param token: The current word to be processed.
-        """
+        """Updates unigram and bigram counts for one token."""
         if token not in self.index:
             self.index[token] = self.unique_words
             self.word[self.unique_words] = token
@@ -78,9 +51,7 @@ class BigramTrainer:
         self.total_words += 1
 
     def stats(self):
-        """
-        Creates a list of rows representing the trained language model.
-        """
+        """Builds the list of rows representing the language model."""
         rows_to_print = [f"{self.unique_words} {self.total_words}"]
 
         for i in range(self.unique_words):
@@ -88,7 +59,6 @@ class BigramTrainer:
 
         for i in self.bigram_count:
             for j in self.bigram_count[i]:
-                # P(word_j | word_i) = count(word_i, word_j) / count(word_i)
                 log_prob = math.log(self.bigram_count[i][j]) - math.log(
                     self.unigram_count[i]
                 )
@@ -97,10 +67,8 @@ class BigramTrainer:
         rows_to_print.append("-1")
         return rows_to_print
 
-    def save_model(self, destination):
-        """
-        Writes the language model stats to a text file.
-        """
+    def save_model(self, destination="ngram_model.txt"):
+        """Writes the language model to a text file."""
         with open(destination, "w", encoding="utf-8") as f:
             for row in self.stats():
                 f.write(row + "\n")
@@ -117,7 +85,7 @@ class TrigramTrainer(BigramTrainer):
         self.trigram_count = defaultdict(lambda: defaultdict(int))
 
     def reset_context(self):
-        """Resets previous two-word history at message or segment boundaries."""
+        """Resets previous two-word history at message boundaries."""
         super().reset_context()
         self.last_last_index = -1
 
@@ -139,7 +107,6 @@ class TrigramTrainer(BigramTrainer):
         for (i1, i2) in self.trigram_count:
             bigram_total = self.bigram_count[i1][i2]
             for i3 in self.trigram_count[(i1, i2)]:
-                # P(w3 | w1, w2) = count(w1, w2, w3) / count(w1, w2)
                 log_prob = math.log(self.trigram_count[(i1, i2)][i3]) - math.log(
                     bigram_total
                 )
@@ -149,16 +116,10 @@ class TrigramTrainer(BigramTrainer):
         return rows_to_print
 
 
-def train_model(
-    input_file="enronsent/enronsent00",
-    output_file="ngram_model.txt",
-):
-    """
-    Loads segments with TextDataLoader, trains TrigramTrainer (unigram, bigram,
-    and trigram) with clean segment boundaries, and saves the model.
-    """
+def train_model(input_files=ENRON_FILES, output_file="ngram_model.txt"):
+    """Loads segments, trains TrigramTrainer, and saves the model."""
     loader = TextDataLoader()
-    segments = loader.process_segments(input_file)
+    segments = loader.process_segments(input_files)
 
     trainer = TrigramTrainer()
     trainer.process_segments(segments)
@@ -169,7 +130,7 @@ def train_model(
         f"({trainer.unique_words} unique tokens, "
         f"{len(trainer.trigram_count)} trigram contexts)."
     )
-    print(f"Saved language model to '{Path(output_file)}'.")
+    print(f"Saved language model to '{output_file}'.")
     return trainer
 
 
