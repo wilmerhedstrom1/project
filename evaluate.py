@@ -4,7 +4,7 @@ import re
 
 from ImportData import TextDataLoader
 from ngram_trainer import TrigramTrainer
-from generator import Generator
+from predictor import WordPredictor
 
 
 def split_segments(input_path="enronsent/enronsent00", train_ratio=0.8, val_ratio=0.1, seed=42):
@@ -257,7 +257,7 @@ def run_evaluation(input_path="enronsent/enronsent00"):
     trainer = TrigramTrainer()
     trainer.process_segments(train_segments)
 
-    model = Generator()
+    model = WordPredictor()
     model.load_from_trainer(trainer)
 
     best_lambdas, best_k = tune_on_validation(model, val_segments)

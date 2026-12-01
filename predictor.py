@@ -1,15 +1,16 @@
 from collections import defaultdict
 import math
-import random
+from pathlib import Path
 import re
 
+from ngram_trainer import train_model
 
-class Generator:
+
+class WordPredictor:
     """
-    Loads a unigram/bigram/trigram language model and supports two probability
-    methods:
-      1. 'interpolation': linear interpolation of trigram, bigram, and unigram
-      2. 'laplace': Laplace / Add-k smoothing (unigram, bigram, or trigram)
+    Backend for next-word prediction and prefix autofill.
+    Loads a unigram/bigram/trigram language model and calculates probabilities
+    using linear interpolation or Laplace / Add-k smoothing.
     """
 
     def __init__(self):
@@ -26,15 +27,14 @@ class Generator:
         self.top_unigram_words = []
         self.words_by_first_char = defaultdict(list)
 
-        # Default method settings
+        # Default method settings (best validated weights)
         self.method = "interpolation"
         self.order = "trigram"
         self.laplace_k = 1.0
 
-        # Linear interpolation weights (lambda_trigram + lambda_bigram + lambda_unigram = 1.0)
-        self.lambda_trigram = 0.65
-        self.lambda_bigram = 0.25
-        self.lambda_unigram = 0.10
+        self.lambda_trigram = 0.50
+        self.lambda_bigram = 0.35
+        self.lambda_unigram = 0.15
         self.lambda_unknown = 0.000001
 
         self.token_pattern = re.compile(r"[\w'-]+|[\".,!?;]")
@@ -55,7 +55,7 @@ class Generator:
     def load_from_trainer(self, trainer):
         """
         Loads counts and probabilities directly from a BigramTrainer or
-        TrigramTrainer instance in memory (useful for fast evaluation).
+        TrigramTrainer instance in memory.
         """
         self.index = dict(trainer.index)
         self.word = dict(trainer.word)
@@ -296,8 +296,7 @@ class Generator:
         words_only=False,
     ):
         """
-        Predicts top_k next words (or prefix completions) using either linear
-        interpolation or Laplace smoothing.
+        Predicts top_k next words (or prefix completions) for the GUI.
         """
         active_method = method or self.method
         active_order = order or self.order
@@ -361,43 +360,34 @@ class Generator:
         )
         return (prefix, prev1, prev2), candidates[:top_k]
 
-    def generate(self, w, n=12):
+    def apply_suggestion(self, current_text, word):
         """
-        Generates n tokens starting with w using trigram/bigram probabilities.
+        Backend helper for the GUI: inserts the chosen suggestion into
+        current_text (replacing any unfinished prefix) and returns the new text.
         """
-        if self.unique_words == 0:
-            return ""
+        prefix, _, _ = self._extract_context(current_text)
+        if prefix:
+            base = current_text[: len(current_text) - len(prefix)]
+            return base + word + " "
 
-        start_word = w.lower()
-        if start_word not in self.index:
-            current_index = random.randint(0, self.unique_words - 1)
-        else:
-            current_index = self.index[start_word]
+        is_punctuation = word in '.,!?;:"'
+        if current_text and not is_punctuation and not current_text.endswith((" ", "\n")):
+            return current_text + " " + word + " "
+        return current_text + word + " "
 
-        prev_index = -1
-        generated_words = []
 
-        for _ in range(n):
-            generated_words.append(self.word[current_index])
+def load_predictor(
+    model_file="ngram_model.txt",
+    training_file="enronsent/enronsent00",
+):
+    """
+    Creates and returns a ready-to-use WordPredictor for the GUI frontend.
+    Trains the model first if model_file does not exist yet.
+    """
+    predictor = WordPredictor()
+    if not Path(model_file).exists() and Path(training_file).exists():
+        train_model(training_file, model_file)
 
-            next_words = (
-                self.trigram_prob.get((prev_index, current_index), {})
-                if prev_index != -1
-                else {}
-            )
-            if not next_words:
-                next_words = self.bigram_prob.get(current_index, {})
-
-            if not next_words:
-                next_index = random.randint(0, self.unique_words - 1)
-            else:
-                next_index = random.choices(
-                    list(next_words.keys()),
-                    weights=list(next_words.values()),
-                    k=1,
-                )[0]
-
-            prev_index = current_index
-            current_index = next_index
-
-        return " ".join(generated_words)
+    if not predictor.read_model(model_file):
+        return None
+    return predictor

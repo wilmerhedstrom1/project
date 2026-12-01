@@ -16,13 +16,13 @@ Projektet bygger en n-gramsbaserad språkmodell (unigram, bigram och trigram) tr
   - Återställer kontexten (`last_index = -1`, `last_last_index = -1`) mellan varje segment via `reset_context()` och `process_segments()`.
   - Sparar tränad modell i `ngram_model.txt` (unigram-frekvenser + log-sannolikheter för bigram och trigram).
 
-- **`generator.py` (`Generator`)**
-  - Laddar `ngram_model.txt` (eller direkt från en tränare i minnet) och räknar ut sannolikheter för både **linjär interpolation** och **Laplace / Add-k smoothing**.
+- **`predictor.py` (`WordPredictor`, `load_predictor`)**
+  - Backend för GUI:t: laddar `ngram_model.txt` (eller direkt från en tränare i minnet) och räknar ut sannolikheter för både **linjär interpolation** och **Laplace / Add-k smoothing**.
   - Säkerställer matematiskt korrekt sannolikhetsfördelning ($\sum_{w \in V} P(w \mid h) + P(\text{UNK} \mid h) = 1.0$) i båda metoderna.
-  - Stödjer både **nästa-ord-prediktion** (när indatan slutar med mellanslag/skiljetecken) och **prefix-autofill** (när användaren börjat skriva ett ord, med realtidsnormalisering över matchande ord).
+  - Stödjer **nästa-ord-prediktion**, **prefix-autofill** och `apply_suggestion()` för att uppdatera texten när användaren väljer ett förslag.
 
 - **`gui.py` (`launch_gui`)**
-  - Enkel Tkinter-app med ett textfält och 5 klickbara förslagsknappar som uppdateras i realtid medan man skriver.
+  - Ren Tkinter-frontend med ett textfält och 5 klickbara förslagsknappar som hämtar sina förslag från `predictor.py`.
 
 - **`evaluate.py` (Evaluering & parameteroptimering)**
   - Delar upp `enronsent/enronsent00` reproducerbart (`seed=42`) i **80 % träning**, **10 % validering** och **10 % test**.

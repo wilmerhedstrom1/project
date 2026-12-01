@@ -1,30 +1,20 @@
-from pathlib import Path
 import sys
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from ngram_trainer import train_model
-from generator import Generator
+from predictor import load_predictor
 
 
-def launch_gui(model_file="ngram_model.txt", training_file="enronsent/enronsent00"):
+def launch_gui():
     """
-    Opens a simple Tkinter window with a text box and live-updating
-    word suggestions as the user types.
+    Pure Tkinter frontend: displays a text box and live-updating word
+    suggestion buttons powered by predictor.py.
     """
-    model = Generator()
-    # Use the best weights found on validation data
-    model.lambda_trigram = 0.50
-    model.lambda_bigram = 0.35
-    model.lambda_unigram = 0.15
-
-    if not Path(model_file).exists() and Path(training_file).exists():
-        train_model(training_file, model_file)
-
-    if not model.read_model(model_file):
+    predictor = load_predictor()
+    if predictor is None:
         messagebox.showerror(
             "Model Error",
-            f"Could not load '{model_file}'. Run ngram_trainer.py first.",
+            "Could not load 'ngram_model.txt'. Run ngram_trainer.py first.",
         )
         return
 
@@ -57,26 +47,17 @@ def launch_gui(model_file="ngram_model.txt", training_file="enronsent/enronsent0
         btn.pack(side="left", padx=(0, 8))
         suggestion_buttons.append(btn)
 
-    active_prefix = {"value": ""}
-
     def select_word(word):
-        prefix = active_prefix["value"]
-        if prefix:
-            text_box.delete(f"end-{len(prefix) + 1}c", "end-1c")
-        else:
-            current = text_box.get("1.0", "end-1c")
-            is_punctuation = word in '.,!?;:"'
-            if current and not is_punctuation and not current.endswith((" ", "\n")):
-                text_box.insert("end", " ")
-
-        text_box.insert("end", word + " ")
+        current = text_box.get("1.0", "end-1c")
+        updated = predictor.apply_suggestion(current, word)
+        text_box.delete("1.0", "end")
+        text_box.insert("1.0", updated)
         text_box.focus_set()
         update_suggestions()
 
     def update_suggestions(_event=None):
         current = text_box.get("1.0", "end-1c")
-        (prefix, _, _), predictions = model.predict_next_words(current, top_k=5)
-        active_prefix["value"] = prefix
+        _, predictions = predictor.predict_next_words(current, top_k=5)
 
         for idx, btn in enumerate(suggestion_buttons):
             if idx < len(predictions):
