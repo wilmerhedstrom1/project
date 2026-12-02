@@ -2,13 +2,20 @@ from collections import defaultdict
 import math
 import re
 
+# Hardcoded settings (change these values to test different setups)
+MODEL_FILE = "ngram_model.txt"
+LAMBDA_TRIGRAM = 0.50
+LAMBDA_BIGRAM = 0.35
+LAMBDA_UNIGRAM = 0.15
+LAMBDA_UNKNOWN = 0.000001
+LAPLACE_K = 1.0
+PUNCTUATION = '.,!?;:"'
+
+
 
 class WordPredictor:
     """
     Backend for next-word prediction and prefix autofill.
-    Change `self.prob_fn` in __init__ (or pass it to `predict_next_words`)
-    to switch between `self.interpolation_probability` and
-    `self.laplace_probability`.
     """
 
     def __init__(self):
@@ -22,204 +29,197 @@ class WordPredictor:
 
         self.unique_words = 0
         self.total_words = 0
-        self.top_unigram_words = []
 
-        # Hardcoded weights & smoothing (change here to test different setups)
-        self.lambda_trigram = 0.50
-        self.lambda_bigram = 0.35
-        self.lambda_unigram = 0.15
-        self.lambda_unknown = 0.000001
-        self.laplace_k = 1.0
-
-        # Choose default scoring method: interpolation_probability or laplace_probability
+        # Default scoring method: interpolation_probability or laplace_probability
         self.prob_fn = self.interpolation_probability
-
         self.token_pattern = re.compile(r"[a-zA-Z]+(?:['-][a-zA-Z]+)*|[\".,!?;]")
 
-    def read_model(self, filename="ngram_model.txt"):
+    def read_model(self, filename=MODEL_FILE):
         """Reads the trained n-gram model file into memory."""
-        with open(filename, "r", encoding="utf-8") as f:
-            self.unique_words, self.total_words = map(
-                int, f.readline().strip().split(" ")
-            )
+        with open(filename, 'r', encoding='utf-8') as f:
+            unique_words, total_words = f.readline().strip().split(' ')
+            self.unique_words = int(unique_words)
+            self.total_words = int(total_words)
 
+            # index, ord, frequency
             for _ in range(self.unique_words):
-                index_str, word, frequency_str = f.readline().strip().split(" ")
-                index = int(index_str)
+                index, word, frequency = f.readline().strip().split(' ')
+                index = int(index)
+                frequency = int(frequency)
+
                 self.index[word] = index
                 self.word[index] = word
-                self.unigram_count[index] = int(frequency_str)
+                self.unigram_count[index] = frequency
 
-            # Bigrams
             while True:
-                line = f.readline().strip()
-                if line == "-1":
+                # i, j, logprob
+                rad = f.readline().strip()
+                if rad == "-1":
                     break
-                i, j, logprob = line.split()
-                i1, i2 = int(i), int(j)
+                i, j, logprob = rad.split()
+                i = int(i)
+                j = int(j)
                 prob = math.exp(float(logprob))
-                self.bigram_prob[i1][i2] = prob
-                self.bigram_count[i1][i2] = round(prob * self.unigram_count[i1])
 
-            # Trigrams
+                self.bigram_prob[i][j] = prob
+                self.bigram_count[i][j] = round(prob * self.unigram_count[i])
+
             while True:
-                line = f.readline().strip()
-                if not line or line == "-1":
+                # i, j, k, logprob
+                rad = f.readline().strip()
+                if not rad or rad == "-1":
                     break
-                i1, i2, i3, logprob = line.split()
-                k1, k2, k3 = int(i1), int(i2), int(i3)
+                i, j, k, logprob = rad.split()
+                i = int(i)
+                j = int(j)
+                k = int(k)
                 prob = math.exp(float(logprob))
-                self.trigram_prob[(k1, k2)][k3] = prob
-                self.trigram_count[(k1, k2)][k3] = round(
-                    prob * self.bigram_count[k1][k2]
-                )
 
-        sorted_ids = sorted(
-            self.unigram_count.keys(),
-            key=lambda wid: self.unigram_count[wid],
-            reverse=True,
-        )
-        self.top_unigram_words = [self.word[wid] for wid in sorted_ids]
-        return True
+                self.trigram_prob[(i, j)][k] = prob
+                self.trigram_count[(i, j)][k] = round(prob * self.bigram_count[i][j])
+
+            return True
 
     def interpolation_probability(self, prev_prev_word, prev_word, word):
         """
-        Linear interpolation of trigram, bigram, and unigram probabilities
-        with backoff for unseen contexts.
+        Linear interpolation of trigram, bigram, and unigram probabilities:
+          P = lambda_tri * P(w|w1,w2) + lambda_bi * P(w|w2) + lambda_uni * P(w) + lambda_unk
         """
-        if word not in self.index:
-            return self.lambda_unknown
 
-        w_id = self.index[word]
-        p_uni = self.unigram_count[w_id] / self.total_words
+        # base values
+        p_uni = 0.0
+        p_bi = 0.0
+        p_tri = 0.0
 
-        if prev_word in self.index and self.bigram_prob.get(self.index[prev_word]):
-            p_bi = self.bigram_prob[self.index[prev_word]].get(w_id, 0.0)
-        else:
-            p_bi = p_uni
+        if word in self.index:
+            word_id = self.index[word]
+            p_uni = self.unigram_count[word_id] / self.total_words
 
-        if (
-            prev_prev_word in self.index
-            and prev_word in self.index
-            and self.trigram_prob.get((self.index[prev_prev_word], self.index[prev_word]))
-        ):
-            key = (self.index[prev_prev_word], self.index[prev_word])
-            p_tri = self.trigram_prob[key].get(w_id, 0.0)
-        else:
-            p_tri = p_bi
+            if prev_word in self.index:
+                prev_id = self.index[prev_word]
+                p_bi = self.bigram_prob[prev_id].get(word_id, 0.0)
 
-        return (1.0 - self.lambda_unknown) * (
-            self.lambda_trigram * p_tri
-            + self.lambda_bigram * p_bi
-            + self.lambda_unigram * p_uni
-        )
+            if prev_prev_word in self.index and prev_word in self.index:
+                pair = (self.index[prev_prev_word], self.index[prev_word])
+                p_tri = self.trigram_prob[pair].get(word_id, 0.0)
+
+        return LAMBDA_TRIGRAM * p_tri + LAMBDA_BIGRAM * p_bi + LAMBDA_UNIGRAM * p_uni + LAMBDA_UNKNOWN
 
     def laplace_probability(self, prev_prev_word, prev_word, word):
         """
         Laplace / Add-k smoothed trigram probability:
           P(w | w1, w2) = (count(w1, w2, w) + k) / (count(w1, w2) + k * (V + 1))
         """
-        vocab_plus_unk = self.unique_words + 1
-        w_id = self.index.get(word, -1)
+
+        # if we have selelced laplace probability
+        word_id = self.index.get(word, -1)
+        c_bi = 0
+        c_tri = 0
 
         if prev_prev_word in self.index and prev_word in self.index:
             p1 = self.index[prev_prev_word]
             p2 = self.index[prev_word]
             c_bi = self.bigram_count[p1].get(p2, 0)
-            c_tri = (
-                self.trigram_count.get((p1, p2), {}).get(w_id, 0)
-                if w_id != -1
-                else 0
-            )
-        else:
-            c_bi = 0
-            c_tri = 0
+            c_tri = self.trigram_count.get((p1, p2), {}).get(word_id, 0)
 
-        return (c_tri + self.laplace_k) / (c_bi + self.laplace_k * vocab_plus_unk)
+        return (c_tri + LAPLACE_K) / (c_bi + LAPLACE_K * (self.unique_words + 1))
 
-    def _extract_context(self, text_so_far):
-        """
-        Extracts (prefix, prev1, prev2) from the user's current text.
-        """
+
+
+
+
+
+    
+
+    def extract_context(self, text_so_far):
+        """Extracts (prefix, prev1, prev2) from what the user has typed."""
         lowered = text_so_far.lower()
-        tokens = self.token_pattern.findall(lowered)
+        tokens = self.token_pattern.findall(lowered) # find all regex, hittar alla som fölljer token pattern
+
+        # nollställ prefix till tom för varje ny token
         prefix = ""
 
-        if lowered and tokens:
-            last_char = lowered[-1]
-            if (last_char.isalnum() or last_char in ("'", "-")) and re.fullmatch(
-                r"[\w'-]+", tokens[-1]
-            ):
-                prefix = tokens[-1]
-                tokens = tokens[:-1]
+        # om texten slutar midword, så är det en autofill. Poppa senaste token och fyll prefix.
+        if lowered and tokens and lowered[-1].isalpha():
+            prefix = tokens.pop()
 
-        prev1 = tokens[-1] if len(tokens) >= 1 else ""
-        prev2 = (tokens[-2], tokens[-1]) if len(tokens) >= 2 else ("", prev1)
-        return prefix, prev1, prev2
+        # Om det finns minst ett ett ord i tokens, så är prev sista token, annars tom
+        prev_word = tokens[-1] if len(tokens) >= 1 else ""
+
+        # Om det finns minst två ord i tokens, så är prev_prev den 2 andra sista token, annars tom
+        prev_prev = tokens[-2] if len(tokens) >= 2 else ""
+        
+        return prefix, prev_prev, prev_word
 
     def predict_next_words(self, text_so_far, top_k=5, prob_fn=None):
-        """
-        Returns the top_k word suggestions for the GUI.
-        """
-        score_fn = prob_fn or self.prob_fn
-        prefix, prev1, prev2 = self._extract_context(text_so_far)
-        prev_prev, _ = prev2
+        """Returns the top_k word suggestions for the GUI."""
+        if prob_fn is None:
+            prob_fn = self.prob_fn
 
-        if prefix:
-            candidate_words = [
-                w
-                for w in self.index
-                if w not in '.,!?;:"' and w.startswith(prefix)
-            ]
-        else:
-            candidate_set = set(self.top_unigram_words[: top_k + 10])
-            if prev1 in self.index:
-                for next_id in self.bigram_prob.get(self.index[prev1], {}):
-                    candidate_set.add(self.word[next_id])
-            if prev_prev in self.index and prev1 in self.index:
-                for next_id in self.trigram_prob.get(
-                    (self.index[prev_prev], self.index[prev1]), {}
-                ):
-                    candidate_set.add(self.word[next_id])
-            candidate_words = list(candidate_set)
+        prefix, prev_prev, prev_word = self.extract_context(text_so_far)
 
+        # Spara varje kandidat som en enkel lista: [poäng, unigram, ord]
         candidates = []
-        for word in candidate_words:
-            score = score_fn(prev_prev, prev1, word)
-            uni = self.unigram_count[self.index[word]] / self.total_words
-            candidates.append({"word": word, "combined": score, "unigram": uni})
+        for word, word_id in self.index.items():
 
-        if prefix and candidates:
-            total_mass = sum(item["combined"] for item in candidates)
-            if total_mass > 0:
-                for item in candidates:
-                    item["combined"] = item["combined"] / total_mass
+            # om prefix inte är tom, så ska vi göra en autofill
+            if prefix != "":
+                # om ordet är ett skiljetecken skippar vi de
+                if word in PUNCTUATION:
+                    continue
+                # om ordet inte börjar med prefixet så skippar vi också det
+                if not word.startswith(prefix):
+                    continue
+            
+            # Alla ord som överlevde hit får en score
+            score = prob_fn(prev_prev, prev_word, word)
+            uni = self.unigram_count[word_id] / self.total_words
+            candidates.append([score, uni, word])
 
-        candidates.sort(
-            key=lambda item: (item["combined"], item["unigram"]), reverse=True
-        )
-        return (prefix, prev1, prev2), candidates[:top_k]
+        # Sorterar på första indexet i [score, uni, word] med störst först
+        candidates.sort(reverse=True)
+
+        # Plocka ut topp_k och lägg i formatet som GUI:t vill ha
+        top_results = []
+        for score, uni, word in candidates[:top_k]: # ta ut det 5 första
+            top_results.append({
+                "word": word,
+                "combined": score,
+                "unigram": uni
+            })
+
+        return top_results
+
 
     def apply_suggestion(self, current_text, word):
-        """
-        Inserts the chosen suggestion into current_text (replacing any
-        unfinished prefix) and returns the updated text.
-        """
-        prefix, _, _ = self._extract_context(current_text)
-        if prefix:
-            return current_text[: len(current_text) - len(prefix)] + word + " "
+        """Byter ut ett påbörjat ord (eller lägger till ett nytt) i texten."""
+        prefix, prev_prev, prev_word = self.extract_context(current_text)
 
-        if (
-            current_text
-            and word not in '.,!?;:"'
-            and not current_text.endswith((" ", "\n"))
-        ):
-            return current_text + " " + word + " "
-        return current_text + word + " "
+        # Fall 1: Vi är mitt i ett ord, ta bort de halvfärdiga bokstäverna
+        if prefix != "":
+            cutoff = len(current_text) - len(prefix)
+            base_text = current_text[:cutoff]
+            new_text = base_text + word + " "
+
+        # Fall 2: Inget påbörjat ord -> vi lägger till hela ordet på slutet
+        else:
+            needs_space_before = False
+            if current_text != "":
+                last_char = current_text[-1]
+                if last_char != " " and last_char != "\n" and word not in PUNCTUATION:
+                    needs_space_before = True
+
+            if needs_space_before:
+                new_text = current_text + " " + word + " "
+            else:
+                new_text = current_text + word + " "
+
+        return new_text
 
 
-def load_predictor(model_file="ngram_model.txt"):
+
+def load_predictor():
     """Loads and returns a ready-to-use WordPredictor for the GUI."""
     predictor = WordPredictor()
-    predictor.read_model(model_file)
+    predictor.read_model(MODEL_FILE)
     return predictor

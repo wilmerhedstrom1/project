@@ -9,7 +9,7 @@ def launch_gui():
     Pure Tkinter frontend: displays a text field and 5 live-updating
     suggestion buttons powered by predictor.py.
     """
-    predictor = load_predictor("ngram_model.txt")
+    predictor = load_predictor()
 
     root = tk.Tk()
     root.title("Next-Word & Autofill Predictor")
@@ -44,7 +44,7 @@ def launch_gui():
 
     def update_suggestions(_event=None):
         current = text_box.get("1.0", "end-1c")
-        _, predictions = predictor.predict_next_words(current, top_k=5)
+        predictions = predictor.predict_next_words(current, top_k=5)
 
         for idx, btn in enumerate(suggestion_buttons):
             if idx < len(predictions):
