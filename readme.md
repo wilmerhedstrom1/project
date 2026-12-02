@@ -62,7 +62,7 @@ där $|V| + 1$ inkluderar okända ord (`<UNK>`). `k=1.0` motsvarar klassisk Lapl
 
 ## 3. Hur man använder det
 
-Kör kommandona från projektmappen (`/Users/wilmerhedstrom/Desktop/CV/projekt`):
+Kör kommandona från projektmappen
 
 ### Träna modellen (skapar `ngram_model.txt`)
 ```zsh
