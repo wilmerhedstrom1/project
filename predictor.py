@@ -1,15 +1,41 @@
 from collections import defaultdict
+import codecs
 import math
 import re
 
-# Hardcoded settings (change these values to test different setups)
+
+# Välj mellan: unigram, bigram, trigram, laplace, interpolation
+METHOD = "interpolation"
 MODEL_FILE = "ngram_model.txt"
-LAMBDA_TRIGRAM = 0.50
-LAMBDA_BIGRAM = 0.35
-LAMBDA_UNIGRAM = 0.15
-LAMBDA_UNKNOWN = 0.000001
 LAPLACE_K = 1.0
 PUNCTUATION = '.,!?;:"'
+
+METHOD_WEIGHTS = {
+    "unigram": {
+        "trigram": 0.0,
+        "bigram": 0.0,
+        "unigram": 1.0,
+        "unknown": 0.0,
+    },
+    "bigram": {
+        "trigram": 0.0,
+        "bigram": 1.0,
+        "unigram": 0.0,
+        "unknown": 0.0,
+    },
+    "trigram": {
+        "trigram": 1.0,
+        "bigram": 0.0,
+        "unigram": 0.0,
+        "unknown": 0.0,
+    },
+    "interpolation": {
+        "trigram": 0.50,
+        "bigram": 0.35,
+        "unigram": 0.15,
+        "unknown": 0.000001,
+    },
+}
 
 
 
@@ -19,6 +45,7 @@ class WordPredictor:
     """
 
     def __init__(self):
+        # källa från föreläsning
         self.index = {}
         self.word = {}
         self.unigram_count = {}
@@ -30,80 +57,117 @@ class WordPredictor:
         self.unique_words = 0
         self.total_words = 0
 
-        # Default scoring method: interpolation_probability or laplace_probability
-        self.prob_fn = self.interpolation_probability
+        self.lambda1 = 0.0
+        self.lambda2 = 0.0
+        self.lambda3 = 0.0
+        self.lambda4 = 0.0
+
+        if METHOD == "laplace":
+            self.probability = self.laplace_probability
+        else:
+            weights = METHOD_WEIGHTS[METHOD]
+            self.lambda1 = weights["trigram"]
+            self.lambda2 = weights["bigram"]
+            self.lambda3 = weights["unigram"]
+            self.lambda4 = weights["unknown"]
+            self.probability = self.interpolation_probability
+
+        # ai hjälp med regex filtret
         self.token_pattern = re.compile(r"[a-zA-Z]+(?:['-][a-zA-Z]+)*|[\".,!?;]")
 
     def read_model(self, filename=MODEL_FILE):
         """Reads the trained n-gram model file into memory."""
-        with open(filename, 'r', encoding='utf-8') as f:
-            unique_words, total_words = f.readline().strip().split(' ')
-            self.unique_words = int(unique_words)
-            self.total_words = int(total_words)
+        try:
+            with codecs.open(filename, 'r', 'utf-8') as f:
+                # Första raden, unique_words och total_word likt i labben
+                self.unique_words, self.total_words = map(int, f.readline().strip().split(' '))
 
-            # index, ord, frequency
-            for _ in range(self.unique_words):
-                index, word, frequency = f.readline().strip().split(' ')
-                index = int(index)
-                frequency = int(frequency)
+                # unigram
+                for _ in range(self.unique_words):
+                    index, word, frequency = f.readline().strip().split(' ')
+                    index = int(index)
+                    frequency = int(frequency)
 
-                self.index[word] = index
-                self.word[index] = word
-                self.unigram_count[index] = frequency
+                    self.index[word] = index
+                    self.word[index] = word
+                    self.unigram_count[index] = frequency
+                # bigram
+                while True:
+                    rad = f.readline().strip()
+                    if rad == "-1":
+                        break
+                    i, j, logprob = rad.split()
+                    i = int(i)
+                    j = int(j)
+                    prob = math.exp(float(logprob))
 
-            while True:
-                # i, j, logprob
-                rad = f.readline().strip()
-                if rad == "-1":
-                    break
-                i, j, logprob = rad.split()
-                i = int(i)
-                j = int(j)
-                prob = math.exp(float(logprob))
+                    self.bigram_prob[i][j] = prob
+                    self.bigram_count[i][j] = round(prob * self.unigram_count[i])
 
-                self.bigram_prob[i][j] = prob
-                self.bigram_count[i][j] = round(prob * self.unigram_count[i])
+                # Tillagt data för trigram
+                while True:
+                    rad = f.readline().strip()
+                    if not rad or rad == "-1":
+                        break
+                    i, j, k, logprob = rad.split()
+                    i = int(i)
+                    j = int(j)
+                    k = int(k)
+                    prob = math.exp(float(logprob))
 
-            while True:
-                # i, j, k, logprob
-                rad = f.readline().strip()
-                if not rad or rad == "-1":
-                    break
-                i, j, k, logprob = rad.split()
-                i = int(i)
-                j = int(j)
-                k = int(k)
-                prob = math.exp(float(logprob))
+                    self.trigram_prob[(i, j)][k] = prob
+                    self.trigram_count[(i, j)][k] = round(prob * self.bigram_count[i][j])
 
-                self.trigram_prob[(i, j)][k] = prob
-                self.trigram_count[(i, j)][k] = round(prob * self.bigram_count[i][j])
+                return True
 
-            return True
+        except IOError:
+            print("Couldn't find ngram probabilities file {}".format(filename))
+            return False
 
     def interpolation_probability(self, prev_prev_word, prev_word, word):
         """
-        Linear interpolation of trigram, bigram, and unigram probabilities:
+        Linjär interpolation av trigram, bigram och unigram:
           P = lambda_tri * P(w|w1,w2) + lambda_bi * P(w|w2) + lambda_uni * P(w) + lambda_unk
+        
+        Bygger direkt på linjärinterpolationen i compute_entropy_cumulatively()
+        från BigramTester.py, men utökad med ett steg extra för trigram.
         """
 
         # base values
-        p_uni = 0.0
-        p_bi = 0.0
-        p_tri = 0.0
-
+        p_unigram = 0.0
+        p_bigram = 0.0
+        p_trigram = 0.0
+        
+        # från labb + trigram
+        # Bara kända ord i self.index kan ha unigram-, bigram- och trigramsannolikheter (som i BigramTester.py)
         if word in self.index:
-            word_id = self.index[word]
-            p_uni = self.unigram_count[word_id] / self.total_words
+            i = self.index[word]
+            p_unigram = self.unigram_count[i] / self.total_words
 
+            # Bigram kräver att föregående ord också finns i modellen (samma uppslagning som i BigramTester.py)
             if prev_word in self.index:
-                prev_id = self.index[prev_word]
-                p_bi = self.bigram_prob[prev_id].get(word_id, 0.0)
+                prev_index = self.index[prev_word]
+                if prev_index in self.bigram_prob:
+                    next_words_bi = self.bigram_prob[prev_index]
+                    if i in next_words_bi:
+                        p_bigram = next_words_bi[i]
 
-            if prev_prev_word in self.index and prev_word in self.index:
-                pair = (self.index[prev_prev_word], self.index[prev_word])
-                p_tri = self.trigram_prob[pair].get(word_id, 0.0)
+                # Trigram (utökning av samma mönster): kräver att båda föregående orden finns
+                if prev_prev_word in self.index:
+                    prev_prev_index = self.index[prev_prev_word]
+                    pair = (prev_prev_index, prev_index)
+                    if pair in self.trigram_prob:
+                        next_words_tri = self.trigram_prob[pair]
+                        if i in next_words_tri:
+                            p_trigram = next_words_tri[i]
 
-        return LAMBDA_TRIGRAM * p_tri + LAMBDA_BIGRAM * p_bi + LAMBDA_UNIGRAM * p_uni + LAMBDA_UNKNOWN
+        P = (
+            self.lambda1 * p_trigram
+            + self.lambda2 * p_bigram
+            + self.lambda3 * p_unigram
+            + self.lambda4
+        )
+        return P
 
     def laplace_probability(self, prev_prev_word, prev_word, word):
         """
@@ -151,28 +215,29 @@ class WordPredictor:
         
         return prefix, prev_prev, prev_word
 
-    def predict_next_words(self, text_so_far, top_k=5, prob_fn=None):
+    def predict_next_words(self, text_so_far, top_k=5, probability=None):
         """Returns the top_k word suggestions for the GUI."""
-        if prob_fn is None:
-            prob_fn = self.prob_fn
+        if probability is None:
+            probability = self.probability
 
         prefix, prev_prev, prev_word = self.extract_context(text_so_far)
 
         # Spara varje kandidat som en enkel lista: [poäng, unigram, ord]
         candidates = []
         for word, word_id in self.index.items():
+        
+            # om ordet är ett skiljetecken skippar vi de
+            if word in PUNCTUATION:
+                continue
 
             # om prefix inte är tom, så ska vi göra en autofill
             if prefix != "":
-                # om ordet är ett skiljetecken skippar vi de
-                if word in PUNCTUATION:
-                    continue
                 # om ordet inte börjar med prefixet så skippar vi också det
                 if not word.startswith(prefix):
                     continue
             
             # Alla ord som överlevde hit får en score
-            score = prob_fn(prev_prev, prev_word, word)
+            score = probability(prev_prev, prev_word, word)
             uni = self.unigram_count[word_id] / self.total_words
             candidates.append([score, uni, word])
 

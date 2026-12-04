@@ -2,6 +2,7 @@ from collections import defaultdict
 import math
 
 from ImportData import ENRON_FILES, TextDataLoader
+import codecs
 
 
 class BigramTrainer:
@@ -10,6 +11,8 @@ class BigramTrainer:
     """
 
     def __init__(self):
+
+        # från labb
         self.index = {}
         self.word = {}
         self.unigram_count = defaultdict(int)
@@ -36,6 +39,7 @@ class BigramTrainer:
 
     def process_token(self, token):
         """Updates unigram and bigram counts for one token."""
+        # från labb
         if token not in self.index:
             self.index[token] = self.unique_words
             self.word[self.unique_words] = token
@@ -52,6 +56,7 @@ class BigramTrainer:
 
     def stats(self):
         """Builds the list of rows representing the language model."""
+        # från labb
         rows_to_print = [f"{self.unique_words} {self.total_words}"]
 
         for i in range(self.unique_words):
@@ -68,8 +73,8 @@ class BigramTrainer:
         return rows_to_print
 
     def save_model(self, destination="ngram_model.txt"):
-        """Writes the language model to a text file."""
-        with open(destination, "w", encoding="utf-8") as f:
+        """Skriver språkmodellen till fil med codecs.open precis som i BigramTrainer.py."""
+        with codecs.open(destination, "w", "utf-8") as f:
             for row in self.stats():
                 f.write(row + "\n")
 
@@ -80,7 +85,7 @@ class TrigramTrainer(BigramTrainer):
     """
 
     def __init__(self):
-        super().__init__()
+        super().__init__() # ärver från bigramtrainer
         self.last_last_index = -1
         self.trigram_count = defaultdict(lambda: defaultdict(int))
 
