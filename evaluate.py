@@ -1,320 +1,363 @@
-import math
+"""Utvärderar samma ordförslag som visas i GUI:t."""
+
+from functools import lru_cache
+from pathlib import Path
 import random
 import re
+from tempfile import TemporaryDirectory
 
-from ImportData import TextDataLoader
+from ImportData import ENRON_FILES, TextDataLoader
 from ngram_trainer import TrigramTrainer
 from predictor import WordPredictor
+from Spelling_corrector import SpellingPredictor
 
 
-def split_segments(input_path="enronsent/enronsent00", train_ratio=0.8, val_ratio=0.1, seed=42):
-    """
-    Loads Enron segments and splits them reproducibly into train, validation,
-    and test sets without leaking test segments into training or tuning.
-    """
+VALIDATION_FILES = ("enronsent/enronsent05",)
+TEST_FILES = tuple(f"enronsent/enronsent{i:02d}" for i in (7, 8, 9))
+PREFIX_LENGTHS = (1, 2, 3)
+SEED = 42
+KEYBOARD_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
+ERROR_TYPES = ("substitution", "deletion", "insertion", "transposition")
+WORD_PATTERN = re.compile(r"[a-zA-Z]+(?:['-][a-zA-Z]+)*")
+
+# Handgjorda exempel för en separat kontroll.
+MANUAL_TYPOS = (
+    ("please let me ", "know", "knwo"),
+    ("see you ", "tomorrow", "tomorow"),
+    ("thank you for ", "coming", "comming"),
+    ("we can discuss the ", "project", "prohect"),
+    ("please fill out the ", "form", "from"),
+    ("please close ", "the", "teh"),
+)
+
+
+def is_word(token):
+    """Kontrollerar om en token är ett ord."""
+    return bool(WORD_PATTERN.fullmatch(token))
+
+
+def make_prompt(history):
+    """Skapar den tidigare kontext som skickas till prediktorn."""
+    return " ".join(history) + " " if history else ""
+
+
+def load_split():
     loader = TextDataLoader()
-    segments = loader.process_segments(input_path)
+    train = loader.process_segments(ENRON_FILES)
+    seen = {tuple(segment) for segment in train}
 
-    shuffled = list(segments)
+    def held_out(files):
+        unique = []
+        discarded = 0
+        for segment in loader.process_segments(files):
+            key = tuple(segment)
+            if key in seen:
+                discarded += 1
+                continue
+            seen.add(key)
+            unique.append(segment)
+        return unique, discarded
+
+    validation, validation_discarded = held_out(VALIDATION_FILES)
+    test, test_discarded = held_out(TEST_FILES)
+    print("Segment och tokens efter uppdelning:")
+    for name, split, discarded in (
+        ("Träning", train, 0),
+        ("Validering", validation, validation_discarded),
+        ("Test", test, test_discarded),
+    ):
+        print(
+            f"  {name:<11} {len(split):>6} segment, "
+            f"{sum(map(len, split)):>8} tokens, {discarded} dubbletter borttagna"
+        )
+    return train, validation, test
+
+
+def build_model(train):
+    trainer = TrigramTrainer()
+    trainer.process_segments(train)
+    model = WordPredictor()
+    with TemporaryDirectory() as directory:
+        path = str(Path(directory) / "ngram_model.txt")
+        trainer.save_model(path)
+        if not model.read_model(path):
+            raise RuntimeError("Den tränade modellen kunde inte läsas.")
+    return model
+
+
+def sample_words(segments, count, seed, *, typo_words=False):
+    """Slumpar ordpositioner med upp till två föregående tokens som kontext."""
     rng = random.Random(seed)
-    rng.shuffle(shuffled)
-
-    n = len(shuffled)
-    train_end = int(n * train_ratio)
-    val_end = train_end + int(n * val_ratio)
-
-    train_segments = shuffled[:train_end]
-    val_segments = shuffled[train_end:val_end]
-    test_segments = shuffled[val_end:]
-    return train_segments, val_segments, test_segments
-
-
-def compute_entropy_and_perplexity(
-    model, segments, method="interpolation", order="trigram", laplace_k=1.0
-):
-    """
-    Computes cross-entropy (bits/token) and perplexity (2**entropy) on held-out
-    segments, resetting context at every segment boundary.
-    """
-    total_log2_prob = 0.0
-    total_tokens = 0
-
+    sample = []
+    eligible = 0
     for segment in segments:
-        prev_prev = ""
-        prev = ""
-        for token in segment:
-            p = model.token_probability(
-                prev_prev,
-                prev,
-                token,
-                method=method,
-                order=order,
-                laplace_k=laplace_k,
-            )
-            p = max(p, 1e-12)
-            total_log2_prob += math.log2(p)
-            total_tokens += 1
-
-            prev_prev = prev
-            prev = token
-
-    entropy = -total_log2_prob / total_tokens
-    perplexity = 2 ** entropy
-    return entropy, perplexity
+        for i, target in enumerate(segment):
+            if not is_word(target):
+                continue
+            if typo_words and (len(target) < 5 or not target.isalpha()):
+                continue
+            eligible += 1
+            slot = eligible - 1 if eligible <= count else rng.randrange(eligible)
+            if slot >= count:
+                continue
+            prompt = make_prompt(segment[max(0, i - 2):i])
+            case = (prompt, target)
+            if len(sample) < count:
+                sample.append(case)
+            else:
+                sample[slot] = case
+    if len(sample) != count:
+        raise ValueError(f"Förväntade {count} testfall, hittade {len(sample)}.")
+    rng.shuffle(sample)
+    return sample
 
 
-def compute_next_word_accuracy(
-    model,
-    segments,
-    method="interpolation",
-    order="trigram",
-    laplace_k=1.0,
-    max_samples=1500,
-):
-    """
-    Evaluates Top-1, Top-3, and Top-5 next-word prediction accuracy on word
-    tokens in held-out segments.
-    """
+def nearby_key(letter, rng):
+    row = next(row for row in KEYBOARD_ROWS if letter in row)
+    index = row.index(letter)
+    neighbours = row[max(0, index - 1):index] + row[index + 1:index + 2]
+    return rng.choice(neighbours)
+
+
+def make_typo(word, kind, rng):
+    """Inför ett stavfel på en slumpad position."""
+    if kind == "transposition":
+        positions = [i for i in range(len(word) - 1) if word[i] != word[i + 1]]
+        if not positions:
+            return None
+        i = rng.choice(positions)
+        return word[:i] + word[i + 1] + word[i] + word[i + 2:]
+
+    if kind == "insertion":
+        i = rng.randrange(len(word) + 1)
+        neighbour = word[max(0, i - 1)]
+        return word[:i] + nearby_key(neighbour, rng) + word[i:]
+
+    i = rng.randrange(len(word))
+    replacement = nearby_key(word[i], rng) if kind == "substitution" else ""
+    return word[:i] + replacement + word[i + 1:]
+
+
+def spelling_cases(segments, count, seed):
+    if count % len(ERROR_TYPES):
+        raise ValueError("Antalet stavfel måste vara delbart med antalet feltyper.")
+    sample = sample_words(segments, count * 2, seed, typo_words=True)
+    rng = random.Random(seed)
+    cases = {kind: [] for kind in ERROR_TYPES}
+    generated = 0
+    for prompt, word in sample:
+        kind = ERROR_TYPES[generated % len(ERROR_TYPES)]
+        typo = make_typo(word, kind, rng)
+        if typo is None:
+            continue
+        cases[kind].append((prompt, word, typo))
+        generated += 1
+        if generated == count:
+            return cases
+    raise ValueError("För få ord för ett balanserat stavningstest.")
+
+
+def percent(numerator, denominator):
+    return 100 * numerator / denominator if denominator else 0.0
+
+
+def format_hits(top1_hits, top5_hits, evaluated):
+    return (
+        f"{percent(top1_hits, evaluated):>5.1f}%/"
+        f"{percent(top5_hits, evaluated):>5.1f}% (n={evaluated})"
+    )
+
+
+def evaluate_next_word(cases, predictions_by_case):
+    """Mäter Top-1 och Top-5 innan någon bokstav i målorden har skrivits."""
     top1_hits = 0
-    top3_hits = 0
     top5_hits = 0
     evaluated = 0
 
-    for segment in segments:
-        history = []
-        for token in segment:
-            is_word = bool(re.fullmatch(r"[\w'-]+", token))
-            if is_word and len(history) >= 1:
-                prompt = " ".join(history) + " "
-                _, preds = model.predict_next_words(
-                    prompt,
-                    top_k=5,
-                    method=method,
-                    order=order,
-                    laplace_k=laplace_k,
-                    words_only=True,
-                )
-                pred_words = [item["word"] for item in preds]
-                if token in pred_words[:1]:
-                    top1_hits += 1
-                if token in pred_words[:3]:
-                    top3_hits += 1
-                if token in pred_words[:5]:
-                    top5_hits += 1
+    for (_, target), predictions in zip(cases, predictions_by_case):
+        predicted_words = [item["word"] for item in predictions]
+        if target in predicted_words[:1]:
+            top1_hits += 1
+        if target in predicted_words[:5]:
+            top5_hits += 1
+        evaluated += 1
 
-                evaluated += 1
-                if evaluated >= max_samples:
-                    return (
-                        top1_hits / evaluated,
-                        top3_hits / evaluated,
-                        top5_hits / evaluated,
-                        evaluated,
-                    )
-            history.append(token)
-
-    if evaluated == 0:
-        return 0.0, 0.0, 0.0, 0
-
-    return (
-        top1_hits / evaluated,
-        top3_hits / evaluated,
-        top5_hits / evaluated,
-        evaluated,
-    )
+    return top1_hits, top5_hits, evaluated
 
 
-def compute_prefix_autofill_metrics(
-    model,
-    segments,
-    method="interpolation",
-    order="trigram",
-    laplace_k=1.0,
-    max_samples=500,
-):
-    """
-    Evaluates prefix-autofill Top-1/Top-5 accuracy after 1, 2, and 3 typed
-    characters, as well as percentage of keystrokes saved when accepting Top-1.
-    """
-    hits = {1: [0, 0], 2: [0, 0], 3: [0, 0]}  # prefix_len -> [top1, top5]
-    total_chars = 0
-    typed_chars = 0
-    evaluated = 0
-
-    for segment in segments:
-        history = []
-        for token in segment:
-            is_word = bool(re.fullmatch(r"[\w'-]+", token))
-            if is_word and len(token) >= 4 and len(history) >= 1:
-                prefix_base = " ".join(history) + " "
-
-                for plen in (1, 2, 3):
-                    _, preds = model.predict_next_words(
-                        prefix_base + token[:plen],
-                        top_k=5,
-                        method=method,
-                        order=order,
-                        laplace_k=laplace_k,
-                        words_only=True,
-                    )
-                    pred_words = [item["word"] for item in preds]
-                    if token in pred_words[:1]:
-                        hits[plen][0] += 1
-                    if token in pred_words[:5]:
-                        hits[plen][1] += 1
-
-                # Keystroke savings: smallest prefix (1..len) where token is Top-1
-                chars_needed = len(token)
-                for plen in range(1, len(token)):
-                    _, preds = model.predict_next_words(
-                        prefix_base + token[:plen],
-                        top_k=1,
-                        method=method,
-                        order=order,
-                        laplace_k=laplace_k,
-                        words_only=True,
-                    )
-                    if preds and preds[0]["word"] == token:
-                        chars_needed = plen
-                        break
-
-                total_chars += len(token)
-                typed_chars += chars_needed
-                evaluated += 1
-                if evaluated >= max_samples:
-                    break
-
-            history.append(token)
-        if evaluated >= max_samples:
-            break
-
-    keystroke_savings = (
-        (total_chars - typed_chars) / total_chars if total_chars > 0 else 0.0
-    )
-    summary = {
-        plen: (hits[plen][0] / evaluated, hits[plen][1] / evaluated)
-        for plen in (1, 2, 3)
+def evaluate_prefix_autofill(predict, apply_suggestion, cases, next_word_predictions):
+    """Mäter prefixträffar, sparade inmatningar och felaktiga rättningsförslag."""
+    hits = {
+        length: {"top1": 0, "top5": 0, "evaluated": 0}
+        for length in PREFIX_LENGTHS
     }
-    return summary, keystroke_savings, evaluated
+    total_inputs = 0
+    typed_inputs = 0
+    wrong_corrections = 0
+
+    for index, ((context, target), initial_predictions) in enumerate(
+        zip(cases, next_word_predictions), start=1
+    ):
+        completed_text = context + target + " "
+        inputs_needed = len(target) + 1
+        wrong_correction = False
+        for prefix_length in range(len(target) + 1):
+            prefix = target[:prefix_length]
+            prompt = context + prefix
+            predictions = initial_predictions if prefix_length == 0 else predict(prompt)
+            predicted_words = [item["word"] for item in predictions]
+
+            if prefix_length in hits and prefix_length < len(target):
+                if target in predicted_words[:1]:
+                    hits[prefix_length]["top1"] += 1
+                if target in predicted_words[:5]:
+                    hits[prefix_length]["top5"] += 1
+                hits[prefix_length]["evaluated"] += 1
+
+            if any(
+                "edit_distance" in item and item["word"] != target
+                for item in predictions
+            ):
+                wrong_correction = True
+
+            # Ett klick infogar ordet och mellanslaget. Spara första möjliga klick.
+            if (
+                prefix_length + 1 < inputs_needed
+                and target in predicted_words[:5]
+                and apply_suggestion(prompt, target) == completed_text
+            ):
+                inputs_needed = prefix_length + 1
+
+        total_inputs += len(target) + 1
+        typed_inputs += inputs_needed
+        if wrong_correction:
+            wrong_corrections += 1
+        if index % 200 == 0 and index < len(cases):
+            print(f"  Prefix klara för {index}/{len(cases)} ord", flush=True)
+
+    return hits, total_inputs - typed_inputs, total_inputs, wrong_corrections
 
 
-def tune_on_validation(model, val_segments):
-    """
-    Finds the best interpolation weights and Laplace smoothing parameter k
-    using ONLY the validation set.
-    """
-    lambda_grid = [
-        (0.70, 0.20, 0.10),
-        (0.65, 0.25, 0.10),
-        (0.55, 0.35, 0.10),
-        (0.50, 0.35, 0.15),
-        (0.40, 0.40, 0.20),
-        (0.30, 0.45, 0.25),
-        (0.20, 0.50, 0.30),
-    ]
+def evaluate_typos(predict, cases):
+    """Mäter träffar när hela den felstavade formen har skrivits."""
+    top1_hits = 0
+    top5_hits = 0
+    evaluated = 0
+    corrections = 0
 
-    best_lambdas = None
-    best_interp_ppl = float("inf")
+    for context, target, typo in cases:
+        predictions = predict(context + typo)
+        predicted_words = [item["word"] for item in predictions]
+        if target in predicted_words[:1]:
+            top1_hits += 1
+        if target in predicted_words[:5]:
+            top5_hits += 1
+        if any("edit_distance" in item for item in predictions):
+            corrections += 1
+        evaluated += 1
 
-    print("=== Validation Tuning: Linear Interpolation Weights ===")
-    for l3, l2, l1 in lambda_grid:
-        model.lambda_trigram = l3
-        model.lambda_bigram = l2
-        model.lambda_unigram = l1
-        entropy, ppl = compute_entropy_and_perplexity(
-            model, val_segments, method="interpolation"
+    return top1_hits, top5_hits, evaluated, corrections
+
+
+def make_methods(model):
+    spelling_model = SpellingPredictor(model)
+
+    def unigram_probability(_previous_previous, _previous, word):
+        return model.unigram_count[model.index[word]] / model.total_words
+
+    @lru_cache(maxsize=2048)
+    def unigram_for_prefix(prefix):
+        return model.predict_next_words(prefix, probability=unigram_probability)
+
+    def unigram_predict(prompt):
+        prefix, _, _ = model.extract_context(prompt)
+        return unigram_for_prefix(prefix)
+
+    # Båda n-gramvarianterna får samma inmatningar i evalueringen.
+    @lru_cache(maxsize=16384)
+    def ngram_predict(prompt):
+        return model.predict_next_words(prompt)
+
+    def spelling_predict(prompt):
+        return spelling_model.complete_predictions(prompt, ngram_predict(prompt))
+
+    return {
+        "Unigram": unigram_predict,
+        "N-gram": ngram_predict,
+        "N-gram + rättning": spelling_predict,
+    }
+
+
+def report(name, segments, clean_count, typo_count, seed, model, methods):
+    clean = sample_words(segments, clean_count, seed)
+    typos = spelling_cases(segments, typo_count, seed + 1)
+    all_typos = [case for cases in typos.values() for case in cases]
+    clean_oov = sum(word not in model.index for _, word in clean)
+    typo_oov = sum(word not in model.index for _, word, _ in all_typos)
+    known_typos = sum(typo in model.index for _, _, typo in all_typos)
+    print(f"\n=== {name} ===")
+    print(f"Ord utanför vokabulären: {clean_oov}/{clean_count} i vanlig text, "
+          f"{typo_oov}/{typo_count} bland stavfelsfacit.")
+    print(f"Stavfelsformer i modellens vokabulär: {known_typos}/{typo_count}.")
+    for method, predict in methods.items():
+        print(f"\n{method}", flush=True)
+        next_word_predictions = []
+        print(f"  Räknar nästa-ord-förslag för {clean_count} ord", flush=True)
+        for index, (context, _) in enumerate(clean, start=1):
+            next_word_predictions.append(predict(context))
+            if index % 200 == 0 and index < clean_count:
+                print(f"  Nästa-ord-förslag klara för {index}/{clean_count} ord", flush=True)
+        next_word_hits = evaluate_next_word(clean, next_word_predictions)
+        print(f"  Räknar prefixförslag för {clean_count} ord", flush=True)
+        prefix_results, saved_inputs, total_inputs, wrong_corrections = evaluate_prefix_autofill(
+            predict, model.apply_suggestion, clean, next_word_predictions
         )
-        print(f"lambdas=({l3:.2f}, {l2:.2f}, {l1:.2f}) -> Entropy={entropy:.3f}, Perplexity={ppl:.2f}")
-        if ppl < best_interp_ppl:
-            best_interp_ppl = ppl
-            best_lambdas = (l3, l2, l1)
 
-    k_grid = [1.0, 0.1, 0.01, 0.001]
-    best_k = None
-    best_lap_ppl = float("inf")
+        print(f"  Nästa ord Top-1/Top-5: {format_hits(*next_word_hits)}")
+        for length, hits in prefix_results.items():
+            score = format_hits(hits["top1"], hits["top5"], hits["evaluated"])
+            print(f"  Prefix {length} Top-1/Top-5: {score}")
+        print(f"  Sparade inmatningar: {saved_inputs}/{total_inputs} "
+              f"({percent(saved_inputs, total_inputs):.1f}%)")
+        print(f"  Felaktiga rättningsförslag vid vanlig inskrivning: "
+              f"{wrong_corrections}/{clean_count} ord")
 
-    print("\n=== Validation Tuning: Laplace / Add-k Smoothing (Trigram) ===")
-    for k in k_grid:
-        entropy, ppl = compute_entropy_and_perplexity(
-            model, val_segments, method="laplace", order="trigram", laplace_k=k
-        )
-        print(f"k={k:<6} -> Entropy={entropy:.3f}, Perplexity={ppl:.2f}")
-        if ppl < best_lap_ppl:
-            best_lap_ppl = ppl
-            best_k = k
+        typo_results = {}
+        total_top1 = 0
+        total_top5 = 0
+        total_evaluated = 0
+        total_corrections = 0
+        print(f"  Testar {typo_count} stavfel", flush=True)
+        for kind, cases in typos.items():
+            top1, top5, evaluated, corrections = evaluate_typos(predict, cases)
+            typo_results[kind] = format_hits(top1, top5, evaluated)
+            total_top1 += top1
+            total_top5 += top5
+            total_evaluated += evaluated
+            total_corrections += corrections
 
-    return best_lambdas, best_k
+        score = format_hits(total_top1, total_top5, total_evaluated)
+        print(f"  Alla stavfel Top-1/Top-5: {score}, "
+              f"rättningsförslag på {total_corrections}/{total_evaluated}")
+        for kind, score in typo_results.items():
+            print(f"    {kind:<14} {score}")
 
 
-def run_evaluation(input_path="enronsent/enronsent00"):
-    train_segments, val_segments, test_segments = split_segments(input_path)
-    print(
-        f"Dataset split ({input_path}): "
-        f"train={len(train_segments)} segments ({sum(len(s) for s in train_segments)} tokens), "
-        f"val={len(val_segments)} segments ({sum(len(s) for s in val_segments)} tokens), "
-        f"test={len(test_segments)} segments ({sum(len(s) for s in test_segments)} tokens)\n"
-    )
-
-    trainer = TrigramTrainer()
-    trainer.process_segments(train_segments)
-
-    model = WordPredictor()
-    model.load_from_trainer(trainer)
-
-    best_lambdas, best_k = tune_on_validation(model, val_segments)
-    print(f"\nSelected best validation lambdas: {best_lambdas}")
-    print(f"Selected best validation Laplace k: {best_k}\n")
-
-    configs = [
-        ("Unigram Baseline", "interpolation", "unigram", (0.0, 0.0, 1.0), 1.0),
-        ("Bigram + Unigram", "interpolation", "bigram", (0.0, 0.85, 0.15), 1.0),
-        ("Trigram Interp (Best)", "interpolation", "trigram", best_lambdas, 1.0),
-        ("Laplace Trigram (k=1)", "laplace", "trigram", best_lambdas, 1.0),
-        (f"Add-k Trigram (k={best_k})", "laplace", "trigram", best_lambdas, best_k),
-    ]
-
-    print("=== Final Test Set Comparison ===")
-    print(
-        f"{'Model':<25} {'Entropy':>8} {'Perplexity':>11} "
-        f"{'Top-1':>8} {'Top-3':>8} {'Top-5':>8}"
-    )
-    print("-" * 74)
-
-    for name, method, order, (l3, l2, l1), k in configs:
-        model.lambda_trigram = l3
-        model.lambda_bigram = l2
-        model.lambda_unigram = l1
-
-        entropy, ppl = compute_entropy_and_perplexity(
-            model, test_segments, method=method, order=order, laplace_k=k
-        )
-        t1, t3, t5, _ = compute_next_word_accuracy(
-            model, test_segments, method=method, order=order, laplace_k=k
-        )
-        print(
-            f"{name:<25} {entropy:>8.3f} {ppl:>11.2f} "
-            f"{t1*100:>7.1f}% {t3*100:>7.1f}% {t5*100:>7.1f}%"
-        )
-
-    print("\n=== Prefix-Autofill Evaluation on Test Set (words >= 4 chars) ===")
-    print(
-        f"{'Model':<25} {'1ch T1/T5':>14} {'2ch T1/T5':>14} "
-        f"{'3ch T1/T5':>14} {'Saved':>8}"
-    )
-    print("-" * 80)
-
-    for name, method, order, (l3, l2, l1), k in configs[1:]:
-        model.lambda_trigram = l3
-        model.lambda_bigram = l2
-        model.lambda_unigram = l1
-
-        summary, savings, _ = compute_prefix_autofill_metrics(
-            model, test_segments, method=method, order=order, laplace_k=k
-        )
-        c1 = f"{summary[1][0]*100:4.1f}%/{summary[1][1]*100:4.1f}%"
-        c2 = f"{summary[2][0]*100:4.1f}%/{summary[2][1]*100:4.1f}%"
-        c3 = f"{summary[3][0]*100:4.1f}%/{summary[3][1]*100:4.1f}%"
-        print(f"{name:<25} {c1:>14} {c2:>14} {c3:>14} {savings*100:>7.1f}%")
+def main():
+    train, validation, test = load_split()
+    model = build_model(train)
+    methods = make_methods(model)
+    report("Validering", validation, 200, 160, SEED, model, methods)
+    report("Test", test, 1000, 600, SEED + 10, model, methods)
+    print("\n=== Handgjorda stavexempel ===")
+    for method, predict in methods.items():
+        top1, top5, evaluated, corrections = evaluate_typos(predict, MANUAL_TYPOS)
+        score = format_hits(top1, top5, evaluated)
+        print(f"{method:<20} {score}, rättningsförslag på {corrections}/{evaluated}")
+    for context, target, typo in MANUAL_TYPOS:
+        suggestions = methods["N-gram + rättning"](context + typo)
+        print(f"  {context + typo!r} → {target!r}: {[item['word'] for item in suggestions]}")
 
 
 if __name__ == "__main__":
-    run_evaluation()
+    main()

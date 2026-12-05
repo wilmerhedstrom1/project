@@ -1,80 +1,60 @@
-# Språkmodell för nästa-ord-prediktion och prefix-autofill (Enron Sent)
+# Ordprediktion och stavningskorrigering för engelsk text
 
-Projektet bygger en n-gramsbaserad språkmodell (unigram, bigram och trigram) tränad på mejlkorpuset **Enron Sent** (`enronsent/`), med stöd för två sannolikhetsmetoder (**linjär interpolation** och **Laplace / Add-k smoothing**), interaktiv terminaldemo och kvantitativ evaluering.
+Skriv i textfältet för att se upp till fem klickbara förslag. Efter ett mellanslag visas förslag på nästa ord. Medan du skriver visas kompletteringar av ordet. En asterisk markerar ett stavningsförslag. När du klickar infogas ordet och ett efterföljande mellanslag.
 
----
+## Kör projektet
 
-## 1. Vad som har gjorts (projektets filer)
+Kör kommandona från projektmappen med Python 3 och Tkinter.
 
-- **`ImportData.py` (`TextDataLoader`)**
-  - Läser Enron-textfiler (`enronsent00`–`enronsent44`, hoppar över `README.txt` och dolda filer) och konverterar till gemener.
-  - Tokeniserar ord (inklusive apostrofer/bindestreck) och skiljetecken (`" . , ! ? ;`) med samma regex som föreläsarens kod: `[\w'-]+|[\".,!?;]`.
-  - Delar upp texten i separata stycken/meddelanden med `process_segments()` så att ord i slutet av ett mejl/stycke inte kopplas ihop med början på nästa.
-
-- **`ngram_trainer.py` (`BigramTrainer`, `TrigramTrainer`, `train_model`)**
-  - Behåller föreläsarens klass och metoder i `BigramTrainer` (`process_files`, `process_token`, `stats`) och utökar den i `TrigramTrainer` för att även räkna trigram.
-  - Återställer kontexten (`last_index = -1`, `last_last_index = -1`) mellan varje segment via `reset_context()` och `process_segments()`.
-  - Sparar tränad modell i `ngram_model.txt` (unigram-frekvenser + log-sannolikheter för bigram och trigram).
-
-- **`predictor.py` (`WordPredictor`, `load_predictor`)**
-  - Backend för GUI:t: laddar `ngram_model.txt` (eller direkt från en tränare i minnet) och räknar ut sannolikheter för både **linjär interpolation** och **Laplace / Add-k smoothing**.
-  - Säkerställer matematiskt korrekt sannolikhetsfördelning ($\sum_{w \in V} P(w \mid h) + P(\text{UNK} \mid h) = 1.0$) i båda metoderna.
-  - Stödjer **nästa-ord-prediktion**, **prefix-autofill** och `apply_suggestion()` för att uppdatera texten när användaren väljer ett förslag.
-
-- **`gui.py` (`launch_gui`)**
-  - Ren Tkinter-frontend med ett textfält och 5 klickbara förslagsknappar som hämtar sina förslag från `predictor.py`.
-
-- **`evaluate.py` (Evaluering & parameteroptimering)**
-  - Delar upp `enronsent/enronsent00` reproducerbart (`seed=42`) i **80 % träning**, **10 % validering** och **10 % test**.
-  - Optimerar $\lambda$-vikter (linjär interpolation) och $k$-värde (Laplace / Add-$k$) på **valideringsdatan**.
-  - Utvärderar alla modeller på **osedd testdata** med **entropi**, **perplexitet**, **Top-1 / Top-3 / Top-5 accuracy** samt **prefix-autofill** (1, 2, 3 tecken + sparade tangenttryckningar).
-
----
-
-## 2. Hur det fungerar
-
-### Hantering av kontext och meddelandegränser
-Vid träning delas texterna upp på blankrader i `process_segments()`. Före varje segment nollställs historiken så att falska bigram/trigram inte bildas mellan två separata stycken eller mejl.
-
-### Metod 1: Linjär interpolation (med backoff för osedda kontexter)
-För ett känt ord $w \in V$ beräknas:
-$$P_{\text{interp}}(w \mid w_{i-2}, w_{i-1}) = (1 - \lambda_{\text{unk}}) \cdot \big(\lambda_3 P_{\text{tri}}(w \mid w_{i-2}, w_{i-1}) + \lambda_2 P_{\text{bi}}(w \mid w_{i-1}) + \lambda_1 P_{\text{uni}}(w)\big)$$
-och för okända ord gäller $P(\text{UNK}) = \lambda_{\text{unk}}$ (`0.000001`). Om ett trigram aldrig setts faller trigram-delen tillbaka på $P_{\text{bi}}$, och om ett bigram aldrig setts faller bigram-delen tillbaka på $P_{\text{uni}}$.
-
-### Metod 2: Laplace / Add-$k$ smoothing
-$$P_{\text{lap}}(w \mid h) = \frac{\text{count}(h, w) + k}{\text{count}(h) + k \cdot (|V| + 1)}$$
-där $|V| + 1$ inkluderar okända ord (`<UNK>`). `k=1.0` motsvarar klassisk Laplace-utjämning, och mindre värden som `k=0.001` ger Add-$k$ smoothing.
-
-### Prefix-autofill
-- Slutar texten med mellanslag eller skiljetecken (`"please let me "`) rankas nästa ord direkt.
-- Slutar texten mitt i ett ord (`"please let me k"`) filtreras vokabulären på ord som börjar med prefixet (`"k"`), och sannolikheterna normaliseras om över de matchande orden så att värdena uppdateras i realtid för varje ny bokstav.
-
-### Uppmätta resultat (`enronsent/enronsent00`, 80/10/10-split)
-- Valideringsoptimering gav bästa vikter $\lambda = (0.50, 0.35, 0.15)$ och bästa Add-$k$ värde $k = 0.001$.
-- På testmängden (1 296 segment, 38 047 tokens):
-  - **Unigram Baseline:** Perplexitet `1029.48`, Top-1 `4.1%`, Top-5 `13.5%`
-  - **Bigram + Unigram:** Perplexitet `186.37`, Top-1 `13.1%`, Top-5 `29.8%`
-  - **Trigram Interpolation (bäst):** Perplexitet `78.42`, Top-1 `26.1%`, Top-5 `41.9%`, Keystroke savings `44.1%`
-  - **Laplace Trigram (`k=1`):** Perplexitet `7685.74`, Top-1 `24.9%`, Top-5 `38.4%`, Keystroke savings `40.1%`
-  - **Add-$k$ Trigram (`k=0.001`):** Perplexitet `443.21`, Top-1 `24.9%`, Top-5 `38.4%`, Keystroke savings `40.1%`
-
----
-
-## 3. Hur man använder det
-
-Kör kommandona från projektmappen
-
-### Träna modellen (skapar `ngram_model.txt`)
-```zsh
-/opt/homebrew/bin/python3.13 ngram_trainer.py
+```sh
+python3 gui.py
 ```
 
-### Kör kvantitativ evaluering (validering + testtabeller)
-```zsh
-/opt/homebrew/bin/python3.13 evaluate.py
+På projektets Mac verifierades GUI:t med `/opt/homebrew/bin/python3.13 gui.py`.
+
+Den sparade modellen finns i `ngram_model.txt`. Återskapa den vid behov med `python3 ngram_trainer.py`.
+
+Kör den reproducerbara evalueringen.
+
+```sh
+python3 evaluate.py
 ```
 
-### Starta den enkla GUI-appen
-```zsh
-/opt/homebrew/bin/python3.13 gui.py
-```
+Skriptet tränar och laddar en modell från en temporär fil och skriver ut urvalsstorlekar, träffsäkerhet och inmatningsbesparing.
+
+## Metoder
+
+- **N-gram för prediktion och komplettering.** `ImportData.py` tokeniserar den engelska e-posttexten, inklusive vissa skiljetecken. `ngram_trainer.py` räknar unigram, bigram och trigram och återställer kontexten vid segmentgränser. Blankrader avgränsar segmenten. `predictor.py` rangordnar ord med en viktad kombination av trigram-, bigram- och unigramvärden. Vid komplettering måste förslaget börja med det inskrivna prefixet.
+- **Stavningskorrigering med Levenshtein-avstånd.** `Spelling_corrector.py` söker alternativa kompletteringar från fyra inskrivna tecken när den vanliga prediktorn saknar prefixträffar. Den jämför det inskrivna prefixet med början på ord i vokabulären och tillåter ett editsteg vid fyra tecken och upp till två vid längre prefix. Upp till 30 kandidater tas vidare, sorterade på editavstånd och därefter alfabetiskt. Stavningslikheten får vikten 0,60 och den normaliserade kontextpoängen vikten 0,40 i den slutliga rangordningen.
+
+## Evalueringsupplägg
+
+Träningen använder Enron Sent-filerna 00–04, valideringen använder 05 och sluttestet använder 07–09. Identiska tokeniserade segment tas bort från validering och test om de redan har förekommit i en tidigare delmängd eller inom samma delmängd. Modellens inställningar är desamma som i GUI:t. Valideringskörningen kontrollerar upplägget med 200 ord och 160 stavfel. Sluttestet omfattar 1 000 ord i vanlig text och 600 syntetiska stavfel.
+
+Skriptet väljer ordpositioner reproducerbart och ger varje metod samma indata och facit. Vid nästa-ord-prediktion får modellen bara den föregående kontexten. Vid komplettering får den också det påbörjade ordet, och varje prefixmått räknas på ord som är längre än prefixet. Top-1 och Top-5 anger andelen fall där facit ligger först respektive bland de fem förslagen. Ord utanför modellens vokabulär räknas med.
+
+I det syntetiska stavningstestet får modellen hela den felstavade formen i det pågående ordet. Testet innehåller 150 vardera av substitution, borttagning, insättning och omkastning av två intilliggande tecken. Teckenpositionen samplas, och insättning och substitution använder grannar på samma tangentbordsrad. Sex handgjorda exempel redovisas också. På vanlig text räknas andelen målpositioner där minst ett felaktigt rättningsförslag visas under inskrivningen.
+
+Inmatningsbesparingen gäller vanlig text. Baslinjen är att skriva hela ordet och ett mellanslag. Simuleringen väljer första tillfället då rätt ord kan infogas från någon av de fem knapparna, med ett klick som en inmatning. Måttet förutsätter att användaren kontrollerar varje förslagslista.
+
+## Resultat på sluttestet
+
+| Metod | Nästa ord Top-1 / Top-5 (n = 1 000) | Prefix 1 Top-5 (n = 943) | Prefix 2 Top-5 (n = 772) | Prefix 3 Top-5 (n = 597) | Sparade inmatningar | Stavfel Top-1 / Top-5 (n = 600) |
+|---|---:|---:|---:|---:|---:|---:|
+| Unigram | 4,5 % / 14,2 % | 42,5 % | 55,4 % | 74,0 % | 43,4 % | 3,3 % / 3,8 % |
+| N-gram | 17,7 % / 33,3 % | 57,5 % | 70,2 % | 79,6 % | 52,2 % | 3,5 % / 3,8 % |
+| N-gram med stavningskorrigering | 17,7 % / 33,3 % | 57,5 % | 70,2 % | 79,6 % | 52,2 % | 62,3 % / 77,2 % |
+
+### Diskussion
+
+N-gramkontexten gav störst skillnad tidigt i ordet. Efter en bokstav ökade Top-5 från 42,5 % till 57,5 %. Efter tre bokstäver var skillnaden mindre, då själva prefixet redan begränsar vilka ord som kan föreslås.
+
+Stavningskorrigeringen föreslog rättningar för 502 av de 600 syntetiska felen. Facit låg bland de fem förslagen i 89,3 % av insättningarna och 65,3 % av omkastningarna. I vanlig text visades minst ett felaktigt rättningsförslag under inskrivningen av 38 av 1 000 ord.
+
+Bland de sex handgjorda fallen kom `know`, `tomorrow` och `project` först efter `knwo`, `tomorow` respektive `prohect`. För `comming` och `from` tog vanliga prefixträffar företräde. `teh` ligger under gränsen på fyra tecken. Andelen träffar på syntetiska fel beskriver det här urvalet av enstaka redigeringar i engelsk företagsmejltext. De handgjorda exemplen visar några beteenden som den totalsiffran döljer.
+
+## Muntlig demo
+
+1. Skriv `please let me ` med ett avslutande mellanslag för att visa nästa-ord-prediktion.
+2. Skriv `kn` för att visa hur listan uppdateras vid komplettering.
+3. Fortsätt till `knwo`. Klicka på `know *` och visa hur det påbörjade ordet ersätts.
