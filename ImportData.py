@@ -25,12 +25,9 @@ class TextDataLoader:
 
     def process_segments(self, filenames=ENRON_FILES):
         """
-        Reads one file or a list of Enron files and splits each into separate
+        Reads a list of Enron filenames and splits each file into separate
         message/paragraph token lists on blank lines.
         """
-        if isinstance(filenames, str):
-            filenames = [filenames]
-
         segments = []
         for filename in filenames:
             text = self.load_from_txt(filename)

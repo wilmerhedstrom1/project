@@ -1,5 +1,6 @@
 """Utvärderar samma ordförslag som visas i GUI:t."""
 
+import argparse
 from functools import lru_cache
 from pathlib import Path
 import random
@@ -8,14 +9,26 @@ from tempfile import TemporaryDirectory
 
 from ImportData import ENRON_FILES, TextDataLoader
 from ngram_trainer import TrigramTrainer
-from predictor import WordPredictor
+from predictor import INTERPOLATION_WEIGHTS, load_predictor
 from Spelling_corrector import SpellingPredictor
 
 
-VALIDATION_FILES = ("enronsent/enronsent05",)
-TEST_FILES = tuple(f"enronsent/enronsent{i:02d}" for i in (7, 8, 9))
+VALIDATION_FILES = ["enronsent/enronsent05"]
+TEST_FILES = [f"enronsent/enronsent{i:02d}" for i in (7, 8, 9)]
 PREFIX_LENGTHS = (1, 2, 3)
 SEED = 42
+UNIGRAM_WEIGHTS = (0.0, 0.0, 1.0)
+VALIDATION_WEIGHTS = (
+    INTERPOLATION_WEIGHTS,
+    (0.75, 0.20, 0.05),
+    (0.60, 0.30, 0.10),
+    (0.40, 0.40, 0.20),
+    (0.30, 0.50, 0.20),
+    (0.20, 0.45, 0.35),
+    (0.10, 0.45, 0.45),
+    (0.00, 0.65, 0.35),
+    UNIGRAM_WEIGHTS,
+)
 KEYBOARD_ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
 ERROR_TYPES = ("substitution", "deletion", "insertion", "transposition")
 WORD_PATTERN = re.compile(r"[a-zA-Z]+(?:['-][a-zA-Z]+)*")
@@ -41,7 +54,7 @@ def make_prompt(history):
     return " ".join(history) + " " if history else ""
 
 
-def load_split():
+def load_split(include_test=True):
     loader = TextDataLoader()
     train = loader.process_segments(ENRON_FILES)
     seen = {tuple(segment) for segment in train}
@@ -59,13 +72,14 @@ def load_split():
         return unique, discarded
 
     validation, validation_discarded = held_out(VALIDATION_FILES)
-    test, test_discarded = held_out(TEST_FILES)
+    test = []
+    splits = [("Träning", train, 0), ("Validering", validation, validation_discarded)]
+    if include_test:
+        test, test_discarded = held_out(TEST_FILES)
+        splits.append(("Test", test, test_discarded))
+
     print("Segment och tokens efter uppdelning:")
-    for name, split, discarded in (
-        ("Träning", train, 0),
-        ("Validering", validation, validation_discarded),
-        ("Test", test, test_discarded),
-    ):
+    for name, split, discarded in splits:
         print(
             f"  {name:<11} {len(split):>6} segment, "
             f"{sum(map(len, split)):>8} tokens, {discarded} dubbletter borttagna"
@@ -76,13 +90,10 @@ def load_split():
 def build_model(train):
     trainer = TrigramTrainer()
     trainer.process_segments(train)
-    model = WordPredictor()
     with TemporaryDirectory() as directory:
-        path = str(Path(directory) / "ngram_model.txt")
+        path = Path(directory) / "ngram_model.txt"
         trainer.save_model(path)
-        if not model.read_model(path):
-            raise RuntimeError("Den tränade modellen kunde inte läsas.")
-    return model
+        return load_predictor(path)
 
 
 def sample_words(segments, count, seed, *, typo_words=False):
@@ -262,12 +273,9 @@ def evaluate_typos(predict, cases):
 def make_methods(model):
     spelling_model = SpellingPredictor(model)
 
-    def unigram_probability(_previous_previous, _previous, word):
-        return model.unigram_count[model.index[word]] / model.total_words
-
     @lru_cache(maxsize=2048)
     def unigram_for_prefix(prefix):
-        return model.predict_next_words(prefix, probability=unigram_probability)
+        return model.predict_next_words(prefix, weights=UNIGRAM_WEIGHTS)
 
     def unigram_predict(prompt):
         prefix, _, _ = model.extract_context(prompt)
@@ -343,7 +351,43 @@ def report(name, segments, clean_count, typo_count, seed, model, methods):
             print(f"    {kind:<14} {score}")
 
 
+def compare_weights():
+    """Jämför vikter på samma ord från valideringsfilen."""
+    train, validation, _ = load_split(include_test=False)
+    model = build_model(train)
+    cases = sample_words(validation, 1000, SEED)
+    prefix_cases = [(context + word[0], word) for context, word in cases if len(word) > 1]
+
+    print("\nVikter i ordningen trigram, bigram, unigram")
+    print(f"{'Vikter':<22} {'Nästa ord Top-5':>19} {'Prefix 1 Top-5':>19}", flush=True)
+    for weights in VALIDATION_WEIGHTS:
+        results = []
+        for inputs in (cases, prefix_cases):
+            predictions = {}
+            hits = 0
+            for prompt, word in inputs:
+                if prompt not in predictions:
+                    suggestions = model.predict_next_words(prompt, weights=weights)
+                    predictions[prompt] = [item["word"] for item in suggestions]
+                if word in predictions[prompt]:
+                    hits += 1
+            results.append(f"{percent(hits, len(inputs)):.1f}% ({hits}/{len(inputs)})")
+
+        weights_text = " / ".join(f"{weight:.2f}" for weight in weights)
+        print(f"{weights_text:<22} {results[0]:>19} {results[1]:>19}", flush=True)
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--compare-weights",
+        action="store_true",
+        help="Jämför interpolationsvikter på valideringsdatan.",
+    )
+    if parser.parse_args().compare_weights:
+        compare_weights()
+        return
+
     train, validation, test = load_split()
     model = build_model(train)
     methods = make_methods(model)

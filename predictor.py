@@ -4,39 +4,10 @@ import math
 import re
 
 
-# Välj mellan: unigram, bigram, trigram, laplace, interpolation
-METHOD = "interpolation"
 MODEL_FILE = "ngram_model.txt"
-LAPLACE_K = 1.0
 PUNCTUATION = '.,!?;:"'
-
-METHOD_WEIGHTS = {
-    "unigram": {
-        "trigram": 0.0,
-        "bigram": 0.0,
-        "unigram": 1.0,
-        "unknown": 0.0,
-    },
-    "bigram": {
-        "trigram": 0.0,
-        "bigram": 1.0,
-        "unigram": 0.0,
-        "unknown": 0.0,
-    },
-    "trigram": {
-        "trigram": 1.0,
-        "bigram": 0.0,
-        "unigram": 0.0,
-        "unknown": 0.0,
-    },
-    "interpolation": {
-        "trigram": 0.50,
-        "bigram": 0.35,
-        "unigram": 0.15,
-        "unknown": 0.000001,
-    },
-}
-
+# Vikter för trigram, bigram och unigram
+INTERPOLATION_WEIGHTS = (0.50, 0.35, 0.15)
 
 
 class WordPredictor:
@@ -47,30 +18,12 @@ class WordPredictor:
     def __init__(self):
         # källa från föreläsning
         self.index = {}
-        self.word = {}
         self.unigram_count = {}
-        self.bigram_count = defaultdict(dict)
         self.bigram_prob = defaultdict(dict)
-        self.trigram_count = defaultdict(dict)
         self.trigram_prob = defaultdict(dict)
 
         self.unique_words = 0
         self.total_words = 0
-
-        self.lambda1 = 0.0
-        self.lambda2 = 0.0
-        self.lambda3 = 0.0
-        self.lambda4 = 0.0
-
-        if METHOD == "laplace":
-            self.probability = self.laplace_probability
-        else:
-            weights = METHOD_WEIGHTS[METHOD]
-            self.lambda1 = weights["trigram"]
-            self.lambda2 = weights["bigram"]
-            self.lambda3 = weights["unigram"]
-            self.lambda4 = weights["unknown"]
-            self.probability = self.interpolation_probability
 
         # ai hjälp med regex filtret
         self.token_pattern = re.compile(r"[a-zA-Z]+(?:['-][a-zA-Z]+)*|[\".,!?;]")
@@ -89,12 +42,11 @@ class WordPredictor:
                     frequency = int(frequency)
 
                     self.index[word] = index
-                    self.word[index] = word
                     self.unigram_count[index] = frequency
                 # bigram
                 while True:
                     rad = f.readline().strip()
-                    if rad == "-1":
+                    if not rad or rad == "-1":
                         break
                     i, j, logprob = rad.split()
                     i = int(i)
@@ -102,7 +54,6 @@ class WordPredictor:
                     prob = math.exp(float(logprob))
 
                     self.bigram_prob[i][j] = prob
-                    self.bigram_count[i][j] = round(prob * self.unigram_count[i])
 
                 # Tillagt data för trigram
                 while True:
@@ -116,19 +67,17 @@ class WordPredictor:
                     prob = math.exp(float(logprob))
 
                     self.trigram_prob[(i, j)][k] = prob
-                    self.trigram_count[(i, j)][k] = round(prob * self.bigram_count[i][j])
 
                 return True
 
         except IOError:
-            print("Couldn't find ngram probabilities file {}".format(filename))
             return False
 
-    def interpolation_probability(self, prev_prev_word, prev_word, word):
+    def interpolation_score(self, prev_prev_word, prev_word, word, weights=INTERPOLATION_WEIGHTS):
         """
         Linjär interpolation av trigram, bigram och unigram:
-          P = lambda_tri * P(w|w1,w2) + lambda_bi * P(w|w2) + lambda_uni * P(w) + lambda_unk
-        
+          poäng = lambda_tri * P(w|w1,w2) + lambda_bi * P(w|w2) + lambda_uni * P(w)
+
         Bygger direkt på linjärinterpolationen i compute_entropy_cumulatively()
         från BigramTester.py, men utökad med ett steg extra för trigram.
         """
@@ -137,7 +86,7 @@ class WordPredictor:
         p_unigram = 0.0
         p_bigram = 0.0
         p_trigram = 0.0
-        
+
         # från labb + trigram
         # Bara kända ord i self.index kan ha unigram-, bigram- och trigramsannolikheter (som i BigramTester.py)
         if word in self.index:
@@ -161,39 +110,14 @@ class WordPredictor:
                         if i in next_words_tri:
                             p_trigram = next_words_tri[i]
 
-        P = (
-            self.lambda1 * p_trigram
-            + self.lambda2 * p_bigram
-            + self.lambda3 * p_unigram
-            + self.lambda4
+        lambda_tri, lambda_bi, lambda_uni = weights
+        score = (
+            lambda_tri * p_trigram
+            + lambda_bi * p_bigram
+            + lambda_uni * p_unigram
         )
-        return P
+        return score
 
-    def laplace_probability(self, prev_prev_word, prev_word, word):
-        """
-        Laplace / Add-k smoothed trigram probability:
-          P(w | w1, w2) = (count(w1, w2, w) + k) / (count(w1, w2) + k * (V + 1))
-        """
-
-        # if we have selelced laplace probability
-        word_id = self.index.get(word, -1)
-        c_bi = 0
-        c_tri = 0
-
-        if prev_prev_word in self.index and prev_word in self.index:
-            p1 = self.index[prev_prev_word]
-            p2 = self.index[prev_word]
-            c_bi = self.bigram_count[p1].get(p2, 0)
-            c_tri = self.trigram_count.get((p1, p2), {}).get(word_id, 0)
-
-        return (c_tri + LAPLACE_K) / (c_bi + LAPLACE_K * (self.unique_words + 1))
-
-
-
-
-
-
-    
 
     def extract_context(self, text_so_far):
         """Extracts (prefix, prev1, prev2) from what the user has typed."""
@@ -212,20 +136,20 @@ class WordPredictor:
 
         # Om det finns minst två ord i tokens, så är prev_prev den 2 andra sista token, annars tom
         prev_prev = tokens[-2] if len(tokens) >= 2 else ""
-        
+
         return prefix, prev_prev, prev_word
 
-    def predict_next_words(self, text_so_far, top_k=5, probability=None):
+    def predict_next_words(self, text_so_far, top_k=5, *, weights=INTERPOLATION_WEIGHTS):
         """Returns the top_k word suggestions for the GUI."""
-        if probability is None:
-            probability = self.probability
+        if top_k <= 0:
+            return []
 
         prefix, prev_prev, prev_word = self.extract_context(text_so_far)
 
         # Spara varje kandidat som en enkel lista: [poäng, unigram, ord]
         candidates = []
         for word, word_id in self.index.items():
-        
+
             # om ordet är ett skiljetecken skippar vi de
             if word in PUNCTUATION:
                 continue
@@ -235,9 +159,9 @@ class WordPredictor:
                 # om ordet inte börjar med prefixet så skippar vi också det
                 if not word.startswith(prefix):
                     continue
-            
+
             # Alla ord som överlevde hit får en score
-            score = probability(prev_prev, prev_word, word)
+            score = self.interpolation_score(prev_prev, prev_word, word, weights)
             uni = self.unigram_count[word_id] / self.total_words
             candidates.append([score, uni, word])
 
@@ -283,8 +207,9 @@ class WordPredictor:
 
 
 
-def load_predictor():
+def load_predictor(filename=MODEL_FILE):
     """Loads and returns a ready-to-use WordPredictor for the GUI."""
     predictor = WordPredictor()
-    predictor.read_model(MODEL_FILE)
+    if not predictor.read_model(filename):
+        raise FileNotFoundError(f"Kunde inte läsa n-grammodellen: {filename}")
     return predictor

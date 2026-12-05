@@ -1,4 +1,4 @@
-from predictor import WordPredictor, MODEL_FILE, PUNCTUATION
+from predictor import PUNCTUATION, load_predictor
 
 
 class SpellingPredictor:
@@ -33,39 +33,8 @@ class SpellingPredictor:
                 node = node.setdefault(letter, {})
             node[""] = word
 
-    def __getattr__(self, name):
-        """
-        Skickar vidare andra anrop, exempelvis extract_context,
-        till den vanliga WordPredictor-modellen.
-        """
-        return getattr(self.model, name)
-
-    @staticmethod
-    def levenshtein_distance(word1, word2):
-        """Beräknar antal insättningar, borttagningar och byten."""
-        if word1 == word2:
-            return 0
-
-        if len(word1) < len(word2):
-            word1, word2 = word2, word1
-
-        previous_row = list(range(len(word2) + 1))
-
-        for i, char1 in enumerate(word1, start=1):
-            current_row = [i]
-
-            for j, char2 in enumerate(word2, start=1):
-                insertions = current_row[j - 1] + 1
-                deletions = previous_row[j] + 1
-                substitutions = previous_row[j - 1] + (char1 != char2)
-
-                current_row.append(
-                    min(insertions, deletions, substitutions)
-                )
-
-            previous_row = current_row
-
-        return previous_row[-1]
+    def apply_suggestion(self, current_text, word):
+        return self.model.apply_suggestion(current_text, word)
 
     def _max_edit_distance(self, word):
         """Tillåter lite större avstånd för längre prefix."""
@@ -144,24 +113,16 @@ class SpellingPredictor:
             return []
 
         context_scores = []
-
-        for candidate, distance in candidates:
-            context_score = self.model.probability(
-                prev_prev_word,
-                prev_word,
-                candidate
-            )
-
-            context_scores.append(context_score)
-
-        max_context_score = max(context_scores) if context_scores else 0.0
+        for word, _ in candidates:
+            score = self.model.interpolation_score(prev_prev_word, prev_word, word)
+            context_scores.append(score)
+        max_context_score = max(context_scores)
 
         ranked = []
 
-        for (candidate, distance), context_score in zip(
-            candidates,
-            context_scores
-        ):
+        for (candidate, distance), context_score in zip(candidates, context_scores):
+            word_id = self.model.index[candidate]
+            unigram_score = self.model.unigram_count[word_id] / self.model.total_words
             # Jämför prefixet med motsvarande början av kandidatordet.
             candidate_prefix = candidate[:len(misspelled_word)]
 
@@ -182,13 +143,6 @@ class SpellingPredictor:
             combined_score = (
                 self.spelling_weight * spelling_score
                 + self.context_weight * normalized_context
-            )
-
-            word_id = self.model.index[candidate]
-
-            unigram_score = (
-                self.model.unigram_count[word_id]
-                / self.model.total_words
             )
 
             ranked.append({
@@ -255,13 +209,4 @@ class SpellingPredictor:
 
 def load_spelling_predictor():
     """Laddar n-grammodellen och returnerar en prediktor med stavningskontroll."""
-    model = WordPredictor()
-
-    loaded = model.read_model(MODEL_FILE)
-
-    if not loaded:
-        raise FileNotFoundError(
-            f"Kunde inte läsa n-grammodellen: {MODEL_FILE}"
-        )
-
-    return SpellingPredictor(model)
+    return SpellingPredictor(load_predictor())

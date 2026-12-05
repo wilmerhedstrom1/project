@@ -28,7 +28,7 @@ class BigramTrainer:
     def process_files(self, filename="enronsent/enronsent00"):
         """Reads an Enron file and trains on its segments."""
         loader = TextDataLoader()
-        self.process_segments(loader.process_segments(filename))
+        self.process_segments(loader.process_segments([filename]))
 
     def process_segments(self, segments):
         """Trains on separate segments, resetting context between each."""
