@@ -30,7 +30,7 @@ python3 evaluate.py --compare-weights
 
 ## Metoder
 
-- **N-gram för prediktion och komplettering.** `ImportData.py` tokeniserar den engelska e-posttexten, inklusive vissa skiljetecken. `ngram_trainer.py` räknar unigram, bigram och trigram och återställer kontexten vid segmentgränser. Blankrader avgränsar segmenten. `predictor.py` summerar trigram-, bigram- och unigramvärdena med vikterna 0,50, 0,35 och 0,15. Ett n-gram som saknas bidrar med noll. Summan används som rangordningspoäng. Vid komplettering måste förslaget börja med det inskrivna prefixet.
+- **N-gram för prediktion och komplettering.** `load_segments()` i `ngram_trainer.py` delar den engelska e-posttexten vid blankrader och tokeniserar ord och vissa skiljetecken. `NgramTrainer` räknar unigram, bigram och trigram och återställer kontexten vid segmentgränser. `predictor.py` summerar trigram-, bigram- och unigramvärdena med vikterna 0,50, 0,35 och 0,15. Ett n-gram som saknas bidrar med noll. Summan används som rangordningspoäng. Vid komplettering måste förslaget börja med det inskrivna prefixet.
 - **Stavningskorrigering med Levenshtein-avstånd.** `Spelling_corrector.py` söker alternativa kompletteringar från fyra inskrivna tecken när den vanliga prediktorn saknar prefixträffar. Den jämför det inskrivna prefixet med början på ord i vokabulären och tillåter ett editsteg vid fyra tecken och upp till två vid längre prefix. Upp till 30 kandidater tas vidare, sorterade på editavstånd och därefter alfabetiskt. Stavningslikheten får vikten 0,60 och den normaliserade kontextpoängen vikten 0,40 i den slutliga rangordningen.
 
 ## Evalueringsupplägg
