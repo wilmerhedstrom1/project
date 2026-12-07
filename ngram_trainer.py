@@ -17,7 +17,7 @@ def load_segments(filenames):
         with codecs.open(filename, "r", "utf-8") as file:
             text = file.read().lower()
 
-        for block in re.split(r"\n\s*\n", text):
+        for block in re.split(r"\n\s*\n", text): # AI hjälp med regex
             tokens = TOKEN_PATTERN.findall(block)
             if tokens:
                 segments.append(tokens)
@@ -53,7 +53,8 @@ class NgramTrainer:
         if self.last_index != -1:
             self.bigram_count[self.last_index][i] += 1
 
-        # trigram: de två föregående tokenen är kontexten.
+        # trigram: de två föregående tokenen är kontexten
+        # givet (10,11): {0: 2, 1: 4, ...}
         if self.last_last_index != -1 and self.last_index != -1:
             context = (self.last_last_index, self.last_index)
             self.trigram_count[context][i] += 1
@@ -84,9 +85,7 @@ class NgramTrainer:
         for i, j in self.trigram_count:
             bigram_total = self.bigram_count[i][j]
             for k in self.trigram_count[(i, j)]: # givet (i j) vad är sannolikehten för k
-                log_prob = math.log(self.trigram_count[(i, j)][k]) - math.log(
-                    bigram_total
-                )
+                log_prob = math.log(self.trigram_count[(i, j)][k]) - math.log(bigram_total) # delat med bigram kontext
                 rows_to_print.append(f"{i} {j} {k} {log_prob:.15f}")
 
         # En andra markör avslutar trigramdelen som predictor.py läser in.

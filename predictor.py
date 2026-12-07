@@ -1,7 +1,8 @@
 from collections import defaultdict
 import codecs
 import math
-import re
+
+from ngram_trainer import TOKEN_PATTERN
 
 
 MODEL_FILE = "ngram_model.txt"
@@ -25,11 +26,8 @@ class WordPredictor:
         self.unique_words = 0
         self.total_words = 0
 
-        # ai hjälp med regex filtret
-        self.token_pattern = re.compile(r"[a-zA-Z]+(?:['-][a-zA-Z]+)*|[\".,!?;]")
-
     def read_model(self, filename=MODEL_FILE):
-        """Reads the trained n-gram model file into memory."""
+        """Läser labbens modellformat från Generator.py, utökat med trigram."""
         try:
             with codecs.open(filename, 'r', 'utf-8') as f:
                 # Första raden, unique_words och total_word likt i labben
@@ -55,7 +53,7 @@ class WordPredictor:
 
                     self.bigram_prob[i][j] = prob
 
-                # Tillagt data för trigram
+                # Projektets trigramdel läses efter bigramdelens -1.
                 while True:
                     rad = f.readline().strip()
                     if not rad or rad == "-1":
@@ -122,7 +120,7 @@ class WordPredictor:
     def extract_context(self, text_so_far):
         """Extracts (prefix, prev1, prev2) from what the user has typed."""
         lowered = text_so_far.lower()
-        tokens = self.token_pattern.findall(lowered) # find all regex, hittar alla som fölljer token pattern
+        tokens = TOKEN_PATTERN.findall(lowered) # find all regex, hittar alla som fölljer token pattern
 
         # nollställ prefix till tom för varje ny token
         prefix = ""
@@ -148,7 +146,9 @@ class WordPredictor:
 
         # Spara varje kandidat som en enkel lista: [poäng, unigram, ord]
         candidates = []
-        for word, word_id in self.index.items():
+        for word in self.index:
+
+            word_id = self.index[word]
 
             # om ordet är ett skiljetecken skippar vi de
             if word in PUNCTUATION:
@@ -180,7 +180,7 @@ class WordPredictor:
         return top_results
 
 
-    def apply_suggestion(self, current_text, word):
+    def apply_suggestion(self, current_text, word): # del av GUI byggt med AI.
         """Byter ut ett påbörjat ord (eller lägger till ett nytt) i texten."""
         prefix, prev_prev, prev_word = self.extract_context(current_text)
 
@@ -204,12 +204,3 @@ class WordPredictor:
                 new_text = current_text + word + " "
 
         return new_text
-
-
-
-def load_predictor(filename=MODEL_FILE):
-    """Loads and returns a ready-to-use WordPredictor for the GUI."""
-    predictor = WordPredictor()
-    if not predictor.read_model(filename):
-        raise FileNotFoundError(f"Kunde inte läsa n-grammodellen: {filename}")
-    return predictor
