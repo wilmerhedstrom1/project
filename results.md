@@ -1,3 +1,61 @@
+wilmerhedstrom@MacBook-Pro-2020---Wilmer projekt % /opt/homebrew/bin/python3.13 evaluate_spell.py
+=== Ordprediktor med stavningskorrigering ===
+Inputfil: enronsent06_10000_typos.txt
+Facitfil: enronsent06_10000_clean.txt
+Testsegment: 258
+
+Nästa-ord-prediktion efter felstavat ord
+Utvärderade ord: 254
+Top-1 accuracy: 1.18%
+Top-5 accuracy: 14.57%
+
+Prefix-autofill på felstavade ord
+Utvärderade ord: 50
+Prefixlängd         Top-1     Top-5
+1 bokstav(er):     8.00%     22.00%
+2 bokstav(er):    16.00%     38.00%
+3 bokstav(er):    42.00%     74.00%
+4 bokstav(er):    32.00%     50.00%
+5 bokstav(er):    52.00%     78.00%
+
+Uppskattade sparade tecken med Top-1: 29.52%
+wilmerhedstrom@MacBook-Pro-2020---Wilmer projekt % /opt/homebrew/bin/python3.13 evaluate_revised.py 
+=== Baseline: ordprediktor utan stavningskontroll ===
+Indata: enronsent06_10000_typos.txt
+Facit:  enronsent06_10000_clean.txt
+Testsegment: 258
+
+Prediktion av korrekt ord vid stavfel
+Utvärderade ord: 296
+Top-1 accuracy: 3.04%
+Top-5 accuracy: 5.07%
+
+Diagnostik för prefix-autofill:
+Antal utvärderade ord: 50
+1 bokstav(er): facit matchar prefixet: 50/50, facit i Top-5: 6/50, tom kandidatlista: 0/50
+2 bokstav(er): facit matchar prefixet: 50/50, facit i Top-5: 15/50, tom kandidatlista: 0/50
+3 bokstav(er): facit matchar prefixet: 50/50, facit i Top-5: 35/50, tom kandidatlista: 0/50
+4 bokstav(er): facit matchar prefixet: 0/50, facit i Top-5: 0/50, tom kandidatlista: 47/50
+5 bokstav(er): facit matchar prefixet: 0/50, facit i Top-5: 0/50, tom kandidatlista: 50/50
+
+Prefix-autofill på felstavade ord
+Utvärderade ord: 50
+Prefixlängd         Top-1     Top-5
+1 bokstav(er):     2.00%     12.00%
+2 bokstav(er):     8.00%     30.00%
+3 bokstav(er):    34.00%     70.00%
+4 bokstav(er):     0.00%      0.00%
+5 bokstav(er):     0.00%      0.00%
+
+Uppskattade sparade tecken med Top-1: 20.31%
+wilmerhedstrom@MacBook-Pro-2020---Wilmer projekt % 
+
+
+
+
+
+
+
 wilmerhedstrom@MacBook-Pro-2020---Wilmer projekt % /opt/homebrew/bin/python3.13 evaluate.py 
 
 === Validering ===
