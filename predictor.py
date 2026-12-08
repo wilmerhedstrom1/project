@@ -204,3 +204,13 @@ class WordPredictor:
                 new_text = current_text + word + " "
 
         return new_text
+
+
+
+def load_predictor(filename=MODEL_FILE):
+    predictor = WordPredictor()
+
+    if not predictor.read_model(filename):
+        raise FileNotFoundError(f"Kunde inte läsa n-grammodellen: {filename}")
+
+    return predictor
