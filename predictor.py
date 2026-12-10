@@ -190,7 +190,7 @@ class WordPredictor:
             base_text = current_text[:cutoff]
             new_text = base_text + word + " "
 
-        # Fall 2: Inget påbörjat ord -> vi lägger till hela ordet på slutet
+        # Fall 2: Inget påbörjat ord, vi lägger till hela ordet på slutet
         else:
             needs_space_before = False
             if current_text != "":

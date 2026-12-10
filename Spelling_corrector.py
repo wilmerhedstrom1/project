@@ -15,7 +15,7 @@ class SpellingPredictor:
     def __init__(
         self,
         model,
-        spelling_weight=0.60,
+        spelling_weight=0.50,
         max_candidates=30,
     ):
         self.model = model
