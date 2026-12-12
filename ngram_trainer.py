@@ -3,10 +3,9 @@ import math
 import re
 import codecs
 
-# Träning använder 00–04. evaluate.py använder 05 för validering och 07–09 för test.
+# Träning använder 00–04. evaluate.py använder 05 för validering och 06 för test.
 ENRON_FILES = [f"enronsent/enronsent{i:02d}" for i in range(5)]
 
-# Projektets tokenmönster: engelska ord som kan ha apostrof eller bindestreck inuti ordet.
 TOKEN_PATTERN = re.compile(r"[a-zA-Z]+(?:['-][a-zA-Z]+)*|[\".,!?;]") # chatgpt med formattering för detta
 
 def load_segments(filenames):

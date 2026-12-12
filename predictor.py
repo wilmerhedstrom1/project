@@ -8,8 +8,7 @@ from ngram_trainer import TOKEN_PATTERN
 MODEL_FILE = "ngram_model.txt"
 PUNCTUATION = '.,!?;:"'
 # Vikter för trigram, bigram och unigram
-INTERPOLATION_WEIGHTS = (0.50, 0.35, 0.15)
-
+INTERPOLATION_WEIGHTS = (0.4, 0.4, 0.2)
 
 class WordPredictor:
     """

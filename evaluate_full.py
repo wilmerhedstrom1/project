@@ -1,5 +1,7 @@
-"""Sluttest på enronsent06. Resultat i terminalen. Välj --plots för att spara diagram."""
+"""Sluttest på enronsent06. Resultat i terminalen. Två diagram sparas automatiskt."""
 import argparse
+import os
+import sys
 import random
 import string
 from time import monotonic
@@ -26,7 +28,7 @@ def arguments(allow_plots=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--segments", type=int, help="Snabbkontroll på de första N segmenten")
     if allow_plots:
-        parser.add_argument("--plots", action="store_true", help="Spara två diagram med Matplotlib")
+        parser.add_argument("--plots", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.segments is not None and args.segments < 1:
         parser.error("--segments måste vara positivt")
@@ -178,11 +180,14 @@ def chart(path, title, series):
 def main():
     args = arguments(allow_plots=True)
     limit = args.segments
-    if args.plots:
-        try:
-            import matplotlib
-        except ModuleNotFoundError as error:
-            raise SystemExit("Kör med .venv/bin/python för att spara diagram.") from error
+    try:
+        import matplotlib
+    except ModuleNotFoundError:
+        # Projektets virtuella miljö innehåller Matplotlib även om python3 saknar det.
+        python = ROOT / ".venv" / "bin" / "python"
+        if python.is_file() and Path(sys.prefix) != ROOT / ".venv":
+            os.execv(str(python), [str(python), str(Path(__file__).resolve()), *sys.argv[1:]])
+        raise SystemExit("Installera Matplotlib med python -m pip install matplotlib i projektets virtuella miljö.")
     weights = INTERPOLATION_WEIGHTS
     threshold, weight = MIN_PREFIX, SPELLING_WEIGHT
     print("Laddar n-grammodellen och bygger ordlistan …", flush=True)
@@ -246,11 +251,10 @@ def main():
     for (kind, version), score in sorted(types.items()):
         r = score.result()
         print(f"{kind}, {version}: Top-5 {r['top5']:.1%} på {r['n']} prefix")
-    if args.plots:
-        out = directory(limit)
-        chart(out/"original.svg", "Top-5 vid vanlig inskrivning", {"N-gram":[r for r in rows if r["test"] in ("A","B") and r["model"]=="N-gram"]})
-        chart(out/"typos.svg", "Top-5 efter synligt skrivfel", {v:[r for r in rows if r["test"]=="C" and r["model"]==v] for v in ("N-gram","Med rättning")})
-        print(f"Diagram i {out}")
+    out = directory(limit)
+    chart(out/"original.svg", "Top-5 vid vanlig inskrivning", {"N-gram":[r for r in rows if r["test"] in ("A","B") and r["model"]=="N-gram"]})
+    chart(out/"typos.svg", "Top-5 efter synligt skrivfel", {v:[r for r in rows if r["test"]=="C" and r["model"]==v] for v in ("N-gram","Med rättning")})
+    print(f"Diagram i {out}")
 
 
 if __name__ == "__main__":
